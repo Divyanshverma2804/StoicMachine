@@ -2,7 +2,7 @@
 
 Paste content script → renders reels one-by-one → uploads to YouTube on schedule.
 
-> **Deploying?** Use [ORACLE_SETUP.md](ORACLE_SETUP.md) (Oracle Cloud Always Free, ARM, $0) and `deploy-oracle.sh`.
+> **Deploying?** Google Cloud VM: [GCP_SETUP.md](GCP_SETUP.md). Oracle Cloud Always Free (ARM, $0): [ORACLE_SETUP.md](ORACLE_SETUP.md). Both use `setup-vm.sh`.
 > The GCP section below is kept for reference.
 
 ---

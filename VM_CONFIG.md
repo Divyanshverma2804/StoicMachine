@@ -1,3 +1,5 @@
+> **Outdated.** These are notes from the first GCP VM. The current, complete guide is [GCP_SETUP.md](GCP_SETUP.md).
+
 From the transcript, here's the full setup to recreate:
 
 ## GCP VM Config

@@ -59,10 +59,10 @@ On the VM:
 
 ```bash
 sudo REPO_URL=https://github.com/Divyanshverma2804/StoicMachine.git bash -c \
-  'git clone "$REPO_URL" /opt/reelforge && bash /opt/reelforge/deploy-oracle.sh'
+  'git clone "$REPO_URL" /opt/reelforge && bash /opt/reelforge/setup-vm.sh'
 ```
 
-`deploy-oracle.sh` installs Docker, adds a 4 GB swap file, creates `.env` with a
+`setup-vm.sh` installs Docker, adds a 4 GB swap file, creates `.env` with a
 **random portal password** (printed once and saved in `/opt/reelforge/.env`),
 registers a systemd service so it starts on boot, and lists the assets still missing.
 It's safe to re-run.
@@ -120,7 +120,7 @@ Then on the VM:
 
 ```bash
 cd /opt/reelforge
-sudo bash deploy-oracle.sh   # re-checks assets, then builds and starts
+sudo bash setup-vm.sh   # re-checks assets, then builds and starts
 docker compose logs -f       # watch: first build ~10-20 min, first render downloads models (~3 GB)
 ```
 
