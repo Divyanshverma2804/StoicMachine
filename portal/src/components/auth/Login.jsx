@@ -34,7 +34,7 @@ export default function Login({ onLoggedIn }) {
       padding: 24, paddingTop: 'max(24px, env(safe-area-inset-top))',
     }}>
       <form onSubmit={submit} style={{ width: '100%', maxWidth: 340, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <img src='/icons/icon-192.png' alt='' width={56} height={56} style={{ borderRadius: 12, marginBottom: 4 }} />
+        <img src='/icons/icon-192.png?v=2' alt='' width={56} height={56} style={{ borderRadius: 12, marginBottom: 4 }} />
         <div style={{ fontSize: 18, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
           reel<span style={{ color: 'var(--accent)' }}>forge</span>
         </div>

@@ -44,13 +44,15 @@ export default function Header({ activeTab, onTabChange, reviewCount = 0 }) {
       {/* Wordmark */}
       <div style={{
         width: 160,
-        padding: '0 20px',
+        padding: '0 16px',
+        gap: 9,
         borderRight: '1px solid var(--line-0)',
         height: '100%',
         display: 'flex',
         alignItems: 'center',
         flexShrink: 0,
       }}>
+        <img src='/icons/logo-64.png?v=2' alt='' width={26} height={26} style={{ borderRadius: 6 }} />
         <span style={{
           fontFamily: 'var(--font-mono)',
           fontWeight: 700,

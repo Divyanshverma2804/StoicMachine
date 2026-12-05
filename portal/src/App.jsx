@@ -165,6 +165,7 @@ function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
               <ChevronLeft size={20} />
             </button>
           )}
+          {!sub && <img src='/icons/logo-64.png?v=2' alt='' width={24} height={24} style={{ borderRadius: 5 }} />}
           {sub || MOBILE_TABS.find(t => t.id === tab)?.label}
         </div>
       )}

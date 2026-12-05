@@ -4,13 +4,13 @@
  * - fetch:             app shell offline fallback + cache hashed build assets.
  *                      API calls and videos always go to the network.
  */
-const SHELL_CACHE = 'rf-shell-v1'
-const ASSET_CACHE = 'rf-assets-v1'
+const SHELL_CACHE = 'rf-shell-v2'
+const ASSET_CACHE = 'rf-assets-v2'   // v2: new logo icons
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(SHELL_CACHE)
-      .then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/icon-192.png']))
+      .then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/icon-192.png?v=2']))
       .catch(() => {})
       .then(() => self.skipWaiting())
   )
@@ -64,8 +64,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil((async () => {
     await self.registration.showNotification(title, {
       body: data.body || '',
-      icon: '/icons/icon-192.png',
-      badge: '/icons/badge-96.png',
+      icon: '/icons/icon-192.png?v=2',
+      badge: '/icons/badge-96.png?v=2',
       tag: data.tag || undefined,
       renotify: !!data.tag,
       data: { url: data.url || '/' },
