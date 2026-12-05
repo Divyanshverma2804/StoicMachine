@@ -316,11 +316,23 @@ def build(db, now: datetime | None = None) -> dict:
         "topics": by_topic, "series": by_series,
         "best_hours": best_hours, "slots_local": [f"{h:02d}:{m:02d}" for h, m in _slots()],
         "queue": queue,
+        "viewers": _viewers(db, start),
         "autopilot_on": _autopilot_on(),
     }
     data["actions"] = actions(data)
     data["headline"] = headline(data)
     return data
+
+
+def _viewers(db, since: datetime) -> dict:
+    """Viewer questions / struggles / requests that came in this week (audience.py)."""
+    try:
+        from .audience import open_needs
+        rows = open_needs(db, limit=200, since=since)
+        return {"new": len(rows), "top": [{"kind": c.kind, "text": c.text[:240], "likes": c.likes,
+                                            "video_title": c.video_title} for c in rows[:3]]}
+    except Exception:
+        return {"new": 0, "top": []}
 
 
 def _autopilot_on() -> bool:
@@ -346,6 +358,10 @@ def actions(d: dict) -> list[dict]:
     if q["to_review"]:
         out.append({"text": f"{q['to_review']} reel{'s' if q['to_review'] > 1 else ''} waiting for your review.",
                     "view": "review"})
+    v = d.get("viewers") or {}
+    if v.get("new"):
+        out.append({"text": f"{v['new']} new viewer comment{'s' if v['new'] > 1 else ''} with a question, "
+                            f"struggle or request. Turn them into reel ideas on Audience.", "view": "audience"})
     if q.get("to_pick"):
         out.append({"text": f"{q['to_pick']} A/B pair{'s' if q['to_pick'] > 1 else ''} ready: "
                             f"watch both versions and keep the better one.", "view": "review"})

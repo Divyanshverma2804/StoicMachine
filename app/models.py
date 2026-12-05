@@ -170,6 +170,29 @@ class Digest(Base):
     data_json  = Column(Text, nullable=False, default="{}")
 
 
+class ViewerComment(Base):
+    """A top-level YouTube comment on one of our videos (see audience.py). No author is kept."""
+    __tablename__ = "viewer_comments"
+
+    id           = Column(String(64), primary_key=True)      # YouTube comment thread id
+    video_id     = Column(String(64), nullable=False, index=True)
+    video_title  = Column(String(256), nullable=True)
+    job_id       = Column(Integer, nullable=True)
+    text         = Column(Text, nullable=False)
+    likes        = Column(Integer, nullable=False, default=0)
+    replies      = Column(Integer, nullable=False, default=0)
+    published_at = Column(DateTime, nullable=True, index=True)
+    kind         = Column(String(16), nullable=False, default="other")   # question|struggle|request|resonance|other|spam
+    status       = Column(String(16), nullable=False, default="new")     # new|used|hidden
+    fetched_at   = Column(DateTime, default=datetime.utcnow)
+
+    def as_dict(self) -> dict:
+        return {"id": self.id, "video_id": self.video_id, "video_title": self.video_title, "job_id": self.job_id,
+                "text": self.text, "likes": self.likes, "replies": self.replies,
+                "published_at": self.published_at.isoformat() + "Z" if self.published_at else None,
+                "kind": self.kind, "status": self.status}
+
+
 class ReelDraft(Base):
     """Reel Diary — stores scripts as persistent notes (drafts or auto-saved posted reels)."""
     __tablename__ = "diary_drafts"

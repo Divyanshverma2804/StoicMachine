@@ -219,6 +219,7 @@ def _build_context(db) -> dict:
         "weak":   [(j.reel_name, j.views or 0, _hook_of(j)) for j in weak],
         "channel_hits": _channel_hits(),
         "series": _series_for_autopilot(db),
+        "viewer_needs": _viewer_needs(db),
         "cat_avg": cat_avg,
         "existing_names": {n for (n,) in db.query(ReelJob.reel_name).all()},
     }
@@ -233,6 +234,15 @@ def _channel_hits(n: int = 5) -> list[tuple[str, int]]:
             return []
         vids = sorted(data.get("videos", []), key=lambda v: v.get("views", 0), reverse=True)[:n]
         return [(v["title"], v["views"]) for v in vids]
+    except Exception:
+        return []
+
+
+def _viewer_needs(db, n: int = 6) -> list[tuple[str, str]]:
+    """Open viewer questions / struggles / requests from comments (audience.py), most-liked first."""
+    try:
+        from .audience import open_needs
+        return [(c.kind, " ".join(c.text.split())[:220]) for c in open_needs(db, limit=n)]
     except Exception:
         return []
 
@@ -356,11 +366,18 @@ Reply with JSON only, shaped exactly like these two example reels:
 def _user_prompt(n: int, categories: list[str], ctx: dict) -> str:
     parts = [f"Write {n} new reel{'s' if n > 1 else ''}. Use these categories, in order: "
              + ", ".join(categories) + "."]
+    if ctx.get("brief"):
+        parts.append("Reel 1 brief (this comes first; pick the category that fits it best):\n" + ctx["brief"])
     series = (ctx.get("series") or [])[:1]
     if series:
         s = series[0]
         parts.append(f'Reel 1 belongs to the series "{s["name"]}" (set "series": "{s["name"]}").'
                      f" Series brief: {s['about'] or 'a recurring ' + PAGE_NAME + ' format'}")
+    if ctx.get("viewer_needs") and not ctx.get("brief"):
+        parts.append("Real viewer comments: questions, struggles and requests. Where one fits a category, "
+                     "write a reel that answers the need underneath it. Speak to the feeling; never quote "
+                     "or mention the viewer:\n"
+                     + "\n".join(f"- ({kind}) {text}" for kind, text in ctx["viewer_needs"]))
     if ctx["top"]:
         parts.append("Our best performing reels (match their energy and style, NOT their topics):\n"
                      + "\n".join(f"- {name} [{cat}] {views} views: {hook}"
@@ -606,7 +623,7 @@ def generate_scripts(n: int, ctx: dict) -> list[dict]:
 # TICK
 # ═══════════════════════════════════════════════════════════════════
 
-def autopilot_tick(force: bool = False) -> dict:
+def autopilot_tick(force: bool = False, brief: str | None = None) -> dict:
     """force=True (portal "run now"): skip the idle and daily checks, but still
     respect AUTOPILOT_MAX_AWAITING so the review queue can't overflow."""
     if not is_active():
@@ -614,12 +631,12 @@ def autopilot_tick(force: bool = False) -> dict:
     if not _run_lock.acquire(blocking=False):
         return {"skipped": "already running"}
     try:
-        return _tick(force)
+        return _tick(force, brief)
     finally:
         _run_lock.release()
 
 
-def _tick(force: bool) -> dict:
+def _tick(force: bool, brief: str | None = None) -> dict:
     _state["last_run"] = _utcnow().isoformat()
     db = Session()
     try:
@@ -633,15 +650,20 @@ def _tick(force: bool) -> dict:
         awaiting = len(_awaiting_review(db))
         today    = _created_last_24h(db, now)
 
+        if brief:
+            force = True
         if not force and upcoming:
             return _result({"skipped": f"{upcoming} job(s) upcoming, nothing to do"})
         room = MAX_AWAITING - awaiting
         if room <= 0:
             return _result({"skipped": f"{awaiting} reels already awaiting review"})
         n = min(BATCH, room) if force else min(BATCH, room, DAILY_LIMIT - today)
+        if brief:
+            n = 1
         if n <= 0:
             return _result({"skipped": f"daily limit reached ({today}/{DAILY_LIMIT})"})
         ctx = _build_context(db)
+        ctx["brief"] = brief
     finally:
         db.close()
 

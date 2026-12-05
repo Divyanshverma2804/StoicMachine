@@ -180,3 +180,12 @@ export const fetchDigestLatest = () => api.get('/digest/latest').then(r => r.dat
 export const fetchDigest = (id) => api.get(`/digest/${id}`).then(r => r.data)
 export const runDigest = () => api.post('/digest/run').then(r => r.data)
 export const saveDigestSettings = (body) => api.put('/digest/settings', body).then(r => r.data)
+
+// Audience (viewer comments → reel ideas)
+export const fetchAudience = () => api.get('/audience', { params: { limit: 1 } }).then(r => r.data)
+export const fetchComments = ({ kind, status }) => api.get('/audience', { params: { kind, status } }).then(r => r.data)
+export const fetchAudienceNow = () => api.post('/audience/fetch').then(r => r.data)
+export const buildIdeas = () => api.post('/audience/ideas').then(r => r.data)
+export const setCommentStatus = (id, status) => api.put(`/audience/comments/${encodeURIComponent(id)}`, { status }).then(r => r.data)
+export const writeIdea = (idea) => api.post('/audience/write', { idea }).then(r => r.data)
+export const draftIdea = (idea) => api.post('/audience/draft', { idea }).then(r => r.data)

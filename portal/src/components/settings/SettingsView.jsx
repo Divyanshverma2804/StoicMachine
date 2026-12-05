@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Bell, BellOff, Smartphone, PenLine, LogOut, CalendarDays, BookOpen, BarChart3, Download, SlidersHorizontal, Newspaper } from 'lucide-react'
+import { Bell, BellOff, Smartphone, PenLine, LogOut, CalendarDays, BookOpen, BarChart3, Download, SlidersHorizontal, Newspaper, MessagesSquare } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAutopilot, useRunAutopilot } from '../../hooks/useJobs'
 import { logout, pushTest } from '../../lib/api'
@@ -15,6 +15,7 @@ export default function SettingsView({ onOpen }) {
         {onOpen && (
           <Card title='Studio'>
             <Row icon={<Newspaper size={18} />} label='Weekly digest' onClick={() => onOpen('digest')} />
+            <Row icon={<MessagesSquare size={18} />} label='Audience · what viewers say' onClick={() => onOpen('audience')} />
             <Row icon={<SlidersHorizontal size={18} />} label='Templates' onClick={() => onOpen('templates')} />
             <Row icon={<BarChart3 size={18} />} label='Analytics' onClick={() => onOpen('analytics')} />
             <Row icon={<CalendarDays size={18} />} label='Calendar' onClick={() => onOpen('calendar')} />

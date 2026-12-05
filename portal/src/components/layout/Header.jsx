@@ -11,6 +11,7 @@ const TABS = [
   { id: 'templates', label: 'templates' },
   { id: 'channel',   label: 'channel'   },
   { id: 'digest',    label: 'digest'    },
+  { id: 'audience',  label: 'audience'  },
   { id: 'settings',  label: 'settings'  },
 ]
 

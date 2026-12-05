@@ -14,13 +14,14 @@ import SettingsView from './components/settings/SettingsView'
 import TemplatesView from './components/studio/TemplatesView'
 import ChannelView from './components/studio/ChannelView'
 import DigestView from './components/studio/DigestView'
+import AudienceView from './components/studio/AudienceView'
 import Login from './components/auth/Login'
 import { fetchMe } from './lib/api'
 import { useJobs } from './hooks/useJobs'
 import { setBadge } from './lib/push'
 
 const MOBILE_QUERY = '(max-width: 820px)'
-const VIEWS = ['review', 'queue', 'new', 'calendar', 'diary', 'analytics', 'templates', 'channel', 'digest', 'settings']
+const VIEWS = ['review', 'queue', 'new', 'calendar', 'diary', 'analytics', 'templates', 'channel', 'digest', 'audience', 'settings']
 
 const viewFromUrl = () => {
   const v = new URLSearchParams(window.location.search).get('view')
@@ -133,6 +134,7 @@ function DesktopShell({ tab, setTab, reviewCount, onOpenInQueue }) {
         {tab === 'templates' && pane('templates', <TemplatesView />)}
         {tab === 'channel' && pane('channel', <ChannelView />)}
         {tab === 'digest' && pane('digest', <DigestView onNavigate={setTab} />)}
+        {tab === 'audience' && pane('audience', <AudienceView onNavigate={setTab} />)}
         {tab === 'settings' && pane('settings', <SettingsView />)}
       </main>
     </>
@@ -148,7 +150,7 @@ const MOBILE_TABS = [
   { id: 'channel',  label: 'Channel',  Icon: TrendingUp },
   { id: 'settings', label: 'More',     Icon: Menu },
 ]
-const SUB_VIEWS = { digest: 'Weekly digest', calendar: 'Calendar', diary: 'Diary', analytics: 'Analytics', templates: 'Templates' }
+const SUB_VIEWS = { digest: 'Weekly digest', audience: 'Audience', calendar: 'Calendar', diary: 'Diary', analytics: 'Analytics', templates: 'Templates' }
 
 function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
   const sub = SUB_VIEWS[tab]
@@ -184,6 +186,7 @@ function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
         {tab === 'templates' && <TemplatesView />}
         {tab === 'channel' && <ChannelView />}
         {tab === 'digest' && <DigestView onNavigate={setTab} />}
+        {tab === 'audience' && <AudienceView onNavigate={setTab} />}
       </main>
 
       <nav style={{
