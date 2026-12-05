@@ -33,9 +33,11 @@ ENGAGEMENT
   ✓ Subtle top banner: page name watermark (low opacity, always visible)
 
 TTS
-  ✓ Per-section Chatterbox emotion tuning (unchanged, already working)
-  ✓ CAPS normalisation (unchanged)
-  ✓ Clean space join (no ellipsis artifacts)
+  ✓ Sentence-by-sentence Chatterbox generation with real pauses between
+    sentences and longer beats before each section (TTS_PAUSE_*)
+  ✓ Per-section delivery tuned for calm authority (TTS_SECTION_PARAMS)
+  ✓ Retries takes whose length doesn't fit the words (babble / cut-offs)
+  ✓ CAPS normalisation; dashes and ellipses turned into plain pauses
 
 ALIGNMENT
   ✓ wav2vec2 forced alignment (unchanged, already working)
@@ -152,15 +154,42 @@ POWER_WORDS = {
 MAX_RETRY    = int(os.environ.get("RENDER_MAX_RETRY", "3"))
 ALIGN_BACKEND = os.environ.get("ALIGN_BACKEND", "wav2vec2")
 
-# ── Chatterbox per-section emotion ──────────────────────────────────
+# ── Chatterbox per-section delivery ─────────────────────────────────
+# In Chatterbox, higher exaggeration = more emotion but also FASTER speech,
+# and a lower cfg_weight = slower, more deliberate pacing. The old values
+# (exaggeration up to 0.82 with cfg 0.62) made hooks and punches sound rushed.
+# These aim for calm authority: a measured speaker, not a hype reader.
+# Tune without rebuilding via .env, e.g.
+#   TTS_SECTION_PARAMS={"punch": {"exaggeration": 0.7, "cfg_weight": 0.3}}
 SECTION_TTS_PARAMS = {
-    "hook":     {"exaggeration": 0.75, "cfg_weight": 0.55},
-    "punch":    {"exaggeration": 0.82, "cfg_weight": 0.62},
-    "conflict": {"exaggeration": 0.65, "cfg_weight": 0.50},
-    "shift":    {"exaggeration": 0.42, "cfg_weight": 0.42},
-    "engage":   {"exaggeration": 0.50, "cfg_weight": 0.40},
-    "default":  {"exaggeration": 0.55, "cfg_weight": 0.45},
+    "hook":     {"exaggeration": 0.60, "cfg_weight": 0.40},
+    "conflict": {"exaggeration": 0.55, "cfg_weight": 0.40},
+    "shift":    {"exaggeration": 0.45, "cfg_weight": 0.35},
+    "punch":    {"exaggeration": 0.65, "cfg_weight": 0.35},
+    "engage":   {"exaggeration": 0.45, "cfg_weight": 0.40},
+    "default":  {"exaggeration": 0.50, "cfg_weight": 0.40},
 }
+try:
+    for _k, _v in json.loads(os.environ.get("TTS_SECTION_PARAMS", "") or "{}").items():
+        SECTION_TTS_PARAMS.setdefault(_k, {}).update({p: float(x) for p, x in _v.items()})
+except (ValueError, AttributeError, TypeError) as _e:
+    log.warning(f"[tts] ignoring invalid TTS_SECTION_PARAMS: {_e}")
+
+# Silence inserted between sentences, and before each section (seconds).
+# A real speaker breathes between thoughts and lands the punch after a beat.
+PAUSE_SENTENCE = float(os.environ.get("TTS_PAUSE_SENTENCE", "0.28"))
+PAUSE_BEFORE_SECTION = {
+    "conflict": 0.45,
+    "shift":    0.55,
+    "punch":    0.70,
+    "engage":   0.50,
+}
+_PAUSE_SECTION_SCALE = float(os.environ.get("TTS_PAUSE_SECTION_SCALE", "1.0"))
+
+# Sentences shorter than this are spoken together with their neighbours
+# ("A bad month. A bad year.") — Chatterbox is unreliable on 1-3 word inputs.
+_CHUNK_MIN_WORDS = 4
+_CHUNK_MAX_WORDS = 24
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -181,58 +210,140 @@ def _get_tts_model():
     return _tts_model
 
 
+def _clean_for_tts(line: str) -> str:
+    """One caption line → text Chatterbox reads naturally."""
+    # SCREAMING CAPS → Title Case (neural TTS doesn't shout on caps; it spells)
+    line = re.sub(r"\b([A-Z]{2,})\b", lambda m: m.group(1).title(), line)
+    # Dashes and ellipses are read oddly or rushed: make them plain pauses
+    line = re.sub(r"\s*[—–]\s*|\s+-\s+", ", ", line)
+    line = re.sub(r"\.{2,}|…", ".", line)
+    line = re.sub(r"[\"“”*_#]", "", line)
+    return re.sub(r"\s+", " ", line).strip(" ,")
+
+
 def _preprocess_for_tts(text: str) -> str:
-    """
-    Clean text before Chatterbox.
-    - SCREAMING CAPS → Title Case (neural TTS doesn't shout on caps)
-    - Join lines with single space (NO ellipsis — Chatterbox speaks it literally)
-    """
-    lines = [l.strip() for l in text.split("\n") if l.strip()]
-    cleaned = []
-    for line in lines:
-        line = re.sub(r'\b([A-Z]{2,})\b', lambda m: m.group(1).title(), line)
-        cleaned.append(line)
-    return " ".join(cleaned)
+    """Whole section as one string (kept for callers/tests that want it)."""
+    return " ".join(_clean_for_tts(l) for l in text.split("\n") if l.strip())
 
 
-def _generate_voice_for_section(text: str, wav_path: str, section_key: str = "default", voice: str | None = None):
-    import torchaudio as ta
-    model  = _get_tts_model()
+def _split_sentences(text: str) -> list[str]:
+    """
+    Caption lines → spoken sentences. A line without end punctuation runs on
+    into the next line (old scripts break sentences across lines), so join
+    first, then split on . ? ! only.
+    """
+    joined = " ".join(_clean_for_tts(l) for l in text.split("\n") if l.strip())
+    parts  = re.split(r"(?<=[.?!])\s+", joined)
+    return [p.strip() for p in parts if re.search(r"[A-Za-z]", p)]
+
+
+def _chunk_sentences(sentences: list[str]) -> list[str]:
+    """Group very short sentences with neighbours; keep each chunk speakable."""
+    chunks: list[str] = []
+    buf: list[str] = []
+    for s in sentences:
+        buf.append(s)
+        words = sum(len(x.split()) for x in buf)
+        if words >= _CHUNK_MIN_WORDS:
+            chunks.append(" ".join(buf))
+            buf = []
+    if buf:
+        tail = " ".join(buf)
+        if chunks and len(chunks[-1].split()) + len(tail.split()) <= _CHUNK_MAX_WORDS:
+            chunks[-1] = chunks[-1] + " " + tail
+        else:
+            chunks.append(tail)
+    # make sure every chunk ends like a sentence so the voice lands it
+    return [c if c[-1] in ".?!" else c + "." for c in chunks]
+
+
+def _trim_silence(wav, sr: int, keep_head: float = 0.03, keep_tail: float = 0.08):
+    """Cut leading/trailing silence so our own pauses set the rhythm."""
+    import torch
+    x    = wav.reshape(-1)
+    peak = float(x.abs().max()) if x.numel() else 0.0
+    if peak <= 0:
+        return wav
+    win  = max(int(sr * 0.02), 1)
+    env  = torch.nn.functional.max_pool1d(x.abs().view(1, 1, -1), win, stride=win).view(-1)
+    loud = (env > peak * 0.04).nonzero().view(-1)
+    if loud.numel() == 0:
+        return wav
+    start = max(int(loud[0]) * win - int(sr * keep_head), 0)
+    end   = min((int(loud[-1]) + 1) * win + int(sr * keep_tail), x.numel())
+    return x[start:end].view(1, -1)
+
+
+def _section_kwargs(section_key: str, voice: str | None) -> dict:
     params = SECTION_TTS_PARAMS.get(section_key, SECTION_TTS_PARAMS["default"])
     exaggeration = params["exaggeration"]
     cfg_weight   = params["cfg_weight"]
     # TTS_EXAGGERATION / TTS_CFG_WEIGHT only tune unsectioned scripts ("default").
-    # Sectioned reels keep their per-section emotion arc (hook/punch hotter,
-    # shift calmer) — a global env override used to flatten every section.
-    # Set TTS_FORCE_GLOBAL=1 to restore the old "same params everywhere" mode.
+    # Set TTS_FORCE_GLOBAL=1 to apply them to every section instead.
     if section_key == "default" or os.environ.get("TTS_FORCE_GLOBAL") == "1":
         exaggeration = float(os.environ.get("TTS_EXAGGERATION", exaggeration))
         cfg_weight   = float(os.environ.get("TTS_CFG_WEIGHT",   cfg_weight))
-    
-    # Determine which voice reference to use
+
+    # Voice reference: per-reel voice first, then TTS_VOICE_REF
     ref_clip = None
-    
-    # Priority 1: Use passed voice parameter (specific per-reel voice)
     if voice:
         voices_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "voices")
         voice_path = os.path.join(voices_dir, voice)
         if os.path.exists(voice_path):
             ref_clip = voice_path
-            log.info(f"[tts] Using voice reference: {voice}")
         else:
             log.warning(f"[tts] Voice file not found: {voice_path}, falling back to default")
-    
-    # Priority 2: Fall back to environment variable if no voice specified
     if not ref_clip:
         ref_clip = os.environ.get("TTS_VOICE_REF", "").strip()
-    
+
     kwargs = dict(exaggeration=exaggeration, cfg_weight=cfg_weight)
     if ref_clip and os.path.exists(ref_clip):
         kwargs["audio_prompt_path"] = ref_clip
-    
-    log.info(f"[tts] {section_key}: exag={exaggeration:.2f} cfg={cfg_weight:.2f} ref={bool(ref_clip)}")
-    wav = model.generate(text, **kwargs)
-    ta.save(wav_path, wav, model.sr)
+    return kwargs
+
+
+def _speak_chunk(model, text: str, kwargs: dict):
+    """
+    Generate one chunk. Chatterbox occasionally babbles past the end of a
+    sentence or cuts it short; if the length is implausible for the word
+    count, try again (up to 2 retries) and keep the most plausible take.
+    """
+    words = max(len(text.split()), 1)
+    lo, hi = words * 0.18, words * 0.75 + 1.2       # seconds
+    best, best_err = None, float("inf")
+    for attempt in range(3):
+        wav = _trim_silence(model.generate(text, **kwargs), model.sr)
+        dur = wav.shape[-1] / model.sr
+        err = 0.0 if lo <= dur <= hi else min(abs(dur - lo), abs(dur - hi))
+        if err < best_err:
+            best, best_err = wav, err
+        if err == 0.0:
+            break
+        log.warning(f"[tts] take {attempt + 1} for {text[:40]!r} is {dur:.1f}s "
+                    f"(expected {lo:.1f}-{hi:.1f}s), retrying")
+    return best
+
+
+def _synthesize_section(text: str, section_key: str = "default", voice: str | None = None):
+    """Section text → one waveform tensor (1, N): sentence by sentence with pauses."""
+    import torch
+    model  = _get_tts_model()
+    kwargs = _section_kwargs(section_key, voice)
+    chunks = _chunk_sentences(_split_sentences(text))
+    log.info(f"[tts] {section_key}: {len(chunks)} chunk(s) exag={kwargs['exaggeration']:.2f} "
+             f"cfg={kwargs['cfg_weight']:.2f} ref={'audio_prompt_path' in kwargs}")
+    gap   = torch.zeros(1, int(model.sr * PAUSE_SENTENCE))
+    parts = []
+    for i, chunk in enumerate(chunks):
+        if i:
+            parts.append(gap)
+        parts.append(_speak_chunk(model, chunk, kwargs).reshape(1, -1).cpu())
+    return torch.cat(parts, dim=1) if parts else torch.zeros(1, 0)
+
+
+def _generate_voice_for_section(text: str, wav_path: str, section_key: str = "default", voice: str | None = None):
+    import torchaudio as ta
+    ta.save(wav_path, _synthesize_section(text, section_key, voice), _get_tts_model().sr)
 
 
 def _wav_to_mp3(wav_path: str, mp3_path: str):
@@ -245,54 +356,37 @@ def _wav_to_mp3(wav_path: str, mp3_path: str):
     )
 
 
-def _concat_wavs(wav_paths: list, out_path: str):
-    list_file = out_path + ".concat.txt"
-    with open(list_file, "w") as f:
-        for p in wav_paths:
-            f.write(f"file '{os.path.abspath(p)}'\n")
-    subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0",
-         "-i", list_file, "-c", "copy", out_path],
-        check=True, capture_output=True,
-    )
-    os.remove(list_file)
-
-
 async def generate_voice_sectioned(
     sections: dict | None,
     script:   str,
     mp3_out:  str,
     voice: str | None = None,
 ) -> str:
-    tmp_dir = os.path.dirname(mp3_out)
+    import torch
+    import torchaudio as ta
+    wav_path = mp3_out.replace(".mp3", "_voice.wav")
+    sr       = _get_tts_model().sr
 
     if not sections:
-        processed = _preprocess_for_tts(script)
-        wav_path  = mp3_out.replace(".mp3", ".wav")
-        _generate_voice_for_section(processed, wav_path, "default", voice=voice)
-        _wav_to_mp3(wav_path, mp3_out)
-        try: os.remove(wav_path)
-        except OSError: pass
-        return mp3_out
+        audio = _synthesize_section(script, "default", voice=voice)
+    else:
+        parts = []
+        for key in ["hook", "conflict", "shift", "punch", "engage"]:
+            text = (sections.get(key) or "").strip()
+            if not text:
+                continue
+            if parts:
+                pause = PAUSE_BEFORE_SECTION.get(key, 0.45) * _PAUSE_SECTION_SCALE
+                parts.append(torch.zeros(1, int(sr * pause)))
+            parts.append(_synthesize_section(text, key, voice=voice))
+            log.info(f"[tts] Section done: {key}")
+        audio = torch.cat(parts, dim=1) if parts else torch.zeros(1, 0)
 
-    section_order = ["hook", "conflict", "shift", "punch", "engage"]
-    wav_parts     = []
-    for key in section_order:
-        text = sections.get(key, "").strip()
-        if not text:
-            continue
-        processed = _preprocess_for_tts(text)
-        wav_path  = os.path.join(tmp_dir, f"_sec_{key}_{os.path.basename(mp3_out)}.wav")
-        _generate_voice_for_section(processed, wav_path, key, voice=voice)
-        wav_parts.append(wav_path)
-        log.info(f"[tts] Section done: {key}")
-
-    combined_wav = mp3_out.replace(".mp3", "_combined.wav")
-    _concat_wavs(wav_parts, combined_wav)
-    _wav_to_mp3(combined_wav, mp3_out)
-    for p in wav_parts + [combined_wav]:
-        try: os.remove(p)
-        except OSError: pass
+    ta.save(wav_path, audio, sr)
+    _wav_to_mp3(wav_path, mp3_out)
+    try: os.remove(wav_path)
+    except OSError: pass
+    log.info(f"[tts] Voice ready: {audio.shape[-1] / sr:.1f}s")
     return mp3_out
 
 

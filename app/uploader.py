@@ -28,6 +28,11 @@ TOKEN_FILE         = os.environ.get("YT_TOKEN_FILE",     "data/yt_token.json")
 YT_CATEGORY_ID     = os.environ.get("YT_CATEGORY_ID", "22")   # 22 = People & Blogs
 YT_PRIVACY         = os.environ.get("YT_PRIVACY",     "public")
 YT_TITLE_LIMIT     = 100   # YouTube hard limit
+# Brand line under every description. Set YT_DESCRIPTION_FOOTER= (empty) in .env
+# to turn it off; write "\n" for a line break.
+YT_DESCRIPTION_FOOTER = os.environ.get(
+    "YT_DESCRIPTION_FOOTER", "Silenor. Discipline in silence.\\nhttps://silenor.co"
+).replace("\\n", "\n").strip()
 
 # ─── Fallback global tags if script yields nothing ────────────────────────────
 _FALLBACK_TAGS = [
@@ -143,6 +148,8 @@ def build_yt_title_and_description(
         desc_parts.append(" ".join(f"#{t}" for t in desc_tags))
     if extra_description:
         desc_parts.append(extra_description)
+    if YT_DESCRIPTION_FOOTER:
+        desc_parts.append(YT_DESCRIPTION_FOOTER)
     # Always include all hashtags also in description for discoverability
     all_hash = " ".join(f"#{t}" for t in tags)
     desc_parts.append(all_hash)

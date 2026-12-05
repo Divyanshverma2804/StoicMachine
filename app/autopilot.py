@@ -70,7 +70,11 @@ PAGE_NAME        = os.environ.get("PAGE_NAME", "Silenor")
 CATEGORIES = [
     "silent_power", "stoic_philosophy", "harsh_truths", "discipline",
     "psychological_power", "respect_dynamics", "masculine_mindset", "self_mastery",
+    "focus",
 ]
+
+# Spoken length that performed best on the channel (26-30 s ≈ 55-70 words)
+MIN_WORDS, MAX_WORDS = 45, 85
 
 SECTION_ORDER = ["hook", "conflict", "shift", "punch", "engage"]
 
@@ -228,52 +232,83 @@ def _pick_categories(n: int, cat_avg: dict[str, float]) -> list[str]:
 # PROMPT
 # ═══════════════════════════════════════════════════════════════════
 
-_EXAMPLE = {
-    "reel_name": "silence_power",
-    "category": "silent_power",
-    "hook": ["Stop explaining yourself."],
-    "conflict": [
-        "The more you talk, the less they respect you.",
-        "People don't respect what they can predict.",
-        "When you justify yourself, you hand them your power.",
-    ],
-    "shift": [
-        "Silence isn't weakness.",
-        "It's the most dangerous weapon you own.",
-        "Calm people cannot be controlled.",
-    ],
-    "punch": ["Silence makes you powerful."],
-    "engage": ["Type SILENCE if you understand."],
-}
+_EXAMPLES = [
+    {
+        "reel_name": "first_touch",
+        "category": "focus",
+        "hook": ["The first thing you touch decides your day."],
+        "conflict": [
+            "You wake up and reach for your phone.",
+            "Before your mind is yours, it belongs to strangers.",
+            "Their news. Their opinions. Their emergencies.",
+        ],
+        "shift": [
+            "Give the first hour to yourself.",
+            "Move. Think. Plan.",
+            "Then let the world in.",
+        ],
+        "punch": ["Own your morning or someone else will."],
+        "engage": ["Comment the first thing you do after waking up."],
+    },
+    {
+        "reel_name": "remote_control",
+        "category": "silent_power",
+        "hook": ["Whoever angers you controls you."],
+        "conflict": [
+            "One comment. One look. One message.",
+            "And your whole day is gone.",
+            "You replay it and rehearse your reply.",
+        ],
+        "shift": [
+            "The Stoics understood this.",
+            "You cannot control what they do.",
+            "You can control what it does to you.",
+        ],
+        "punch": ["Do not hand them the remote."],
+        "engage": ["Type CONTROL if someone is living in your head."],
+    },
+]
 
 
 def _system_prompt() -> str:
-    return f"""You are the head writer for "{PAGE_NAME}", a faceless YouTube Shorts channel:
-stoic philosophy and self-mastery for the modern mind. A deep male narrator voice reads
-your script over a dark cinematic image with bold captions. Each reel is 20-35 seconds.
+    return f"""You are the head writer for "{PAGE_NAME}", a faceless YouTube Shorts channel about
+discipline in silence: stoic self-mastery for the modern mind. A calm, deep male narrator
+reads your script over a dark cinematic image with bold captions. Each reel is 26-30 seconds.
 
-Every reel has exactly these sections, each an array of short caption lines:
-- hook: exactly 1 line, max 10 words. A pattern interrupt that stops the scroll in
-  the first second (a blunt command, an uncomfortable truth, or a bold claim).
-- conflict: 2-4 lines, max 12 words each. Name the mistake or pain the viewer lives.
-- shift: 2-4 lines, max 12 words each. The reframe: the stoic insight that changes it.
-- punch: exactly 1 line, max 8 words. Quotable, the line people screenshot.
-- engage: exactly 1 line. "Type <ONE CAPS WORD> if ..." comment call to action.
-Total spoken length: 45-90 words.
+Every reel has exactly these sections, each an array of caption lines:
+- hook: exactly 1 line, max 9 words. Stops the scroll in the first second: a blunt
+  command, an uncomfortable truth, or a bold claim.
+- conflict: exactly 3 lines. Name the mistake or pain the viewer is living, concretely.
+- shift: exactly 3 lines. The reframe: the stoic insight that changes it.
+- punch: exactly 1 line, 3-7 words. The quotable line people screenshot.
+- engage: exactly 1 line. Vary it between three kinds:
+  a real question ("Comment the first thing you do after waking up."),
+  a save prompt ("Save this for the day you want to quit."),
+  or "Type <ONE CAPS WORD> if ...".
+Total spoken length: 55-70 words. Never more than 75.
+
+How lines must sound (the narrator is a text-to-speech voice):
+- Every line is one or more complete sentences and ends with a full stop or question mark.
+- Never split a sentence across two lines.
+- No dashes, ellipses, semicolons, quotation marks, emojis, hashtags or stage directions.
+- Short common words, spoken rhythm, max 12 words per line. If it is awkward to say
+  out loud, rewrite it.
+- Second person ("you"), calm authority. No hype words, no cliches like "in today's world".
+
+What works on this channel: silent power and respect, discipline over excuses and
+motivation, the hidden work nobody sees, boundaries and outgrowing people, and focus:
+phones, attention, mornings, notifications.
 
 Rules:
-- Plain spoken English. No emojis, hashtags, quotation marks, ellipses or stage directions.
-- Every line must stand alone as a caption and sound natural when read aloud.
-- Second person ("you"), direct, calm authority. No fluff, no cliches like "in today's world".
 - Never invent quotes. You may reference Marcus Aurelius, Seneca or Epictetus only by
   paraphrasing ideas they genuinely held, without quotation marks.
 - Stay brand-safe: no hate or contempt toward any group, no manipulation or abuse
   tactics, no medical, legal or financial advice.
 - Each reel must have a NEW idea: do not reuse the topics or hooks listed as already used.
-- reel_name: unique snake_case, 2-4 words, describing the idea.
+- reel_name: unique snake_case, 2-3 words, describing the idea.
 
-Reply with JSON only, shaped exactly like:
-{{"reels": [{json.dumps(_EXAMPLE)}]}}"""
+Reply with JSON only, shaped exactly like these two example reels:
+{{"reels": {json.dumps(_EXAMPLES)}}}"""
 
 
 def _user_prompt(n: int, categories: list[str], ctx: dict) -> str:
@@ -377,7 +412,12 @@ def _clean_line(s: str) -> str:
     s = s.replace("…", ".").replace("...", ".")      # Chatterbox reads ellipses badly
     s = s.strip().strip('"“”\'‘’').strip()
     s = re.sub(r"^\s*[-*•\d.)]+\s+", "", s)          # list bullets / numbering
-    return re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"\s*[—–]\s*|\s+-\s+", ", ", s)        # dashes are read oddly: make a pause
+    s = re.sub(r"\s*;\s*(\w?)", lambda m: ". " + m.group(1).upper(), s)
+    s = re.sub(r"\s+", " ", s).strip(" ,")
+    if s and s[-1] not in ".?!":                     # the full stop is what makes the voice pause
+        s += "."
+    return s
 
 
 def _lines(value) -> list[str]:
@@ -424,7 +464,7 @@ def validate_reel(raw: dict, fallback_category: str) -> tuple[dict | None, str |
     if any(len(l) > 110 for l in all_lines):
         return None, "a line is too long for captions"
     words = sum(len(l.split()) for l in all_lines)
-    if not 25 <= words <= 140:
+    if not MIN_WORDS <= words <= MAX_WORDS:
         return None, f"length {words} words out of range"
 
     name = _slug(raw.get("reel_name") or "") or _slug(" ".join(sec["hook"][0].split()[:4]))
