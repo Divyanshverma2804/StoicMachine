@@ -185,6 +185,12 @@ if [ "$OPEN_PORT" = "1" ]; then
     else
         printf '\n# Expose the portal publicly (set by setup-vm.sh OPEN_PORT=1)\nPORTAL_BIND=0.0.0.0\n' >> .env
     fi
+    # Public port: don't trust X-Forwarded-For from strangers (rate limits)
+    if grep -q '^FORWARDED_ALLOW_IPS=' .env; then
+        sed -i 's/^FORWARDED_ALLOW_IPS=.*/FORWARDED_ALLOW_IPS=127.0.0.1/' .env
+    else
+        printf 'FORWARDED_ALLOW_IPS=127.0.0.1\n' >> .env
+    fi
     warn "Portal will be public on :8000 over plain HTTP — also allow TCP 8000 in the cloud firewall."
 fi
 

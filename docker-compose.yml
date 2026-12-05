@@ -12,9 +12,11 @@ services:
     environment:
       # Behind Caddy/Tailscale every request arrives from the Docker bridge.
       # Trust their X-Forwarded-For/-Proto so login rate limits apply per real
-      # client IP and session cookies are marked Secure on HTTPS. Safe because
-      # port 8000 is only bound to 127.0.0.1 (PORTAL_BIND below).
-      FORWARDED_ALLOW_IPS: "*"
+      # client IP and session cookies are marked Secure on HTTPS. Safe only while
+      # port 8000 is bound to 127.0.0.1. If you set PORTAL_BIND=0.0.0.0 (public
+      # port), also set FORWARDED_ALLOW_IPS=127.0.0.1 in .env so nobody can fake
+      # their address to dodge the login rate limit.
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-*}"
     volumes:
       - ./app/templates:/app/app/templates    # live-mounted, no rebuild needed
       - ./data:/app/data                       # SQLite DB + YouTube token

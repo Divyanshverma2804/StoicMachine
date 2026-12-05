@@ -259,6 +259,19 @@ Tailscale app connected to open the portal.
 Desktop without HTTPS: `gcloud compute ssh reelforge --zone <zone> -- -N -L 8000:localhost:8000`,
 then open http://localhost:8000. That's fine on a PC, but a phone can't install the app this way.
 
+**Quick start without HTTPS (plain `http://<VM-IP>:8000`):** works in any browser, including
+the phone's, but the app can't be installed and there are no push notifications, and the
+password crosses the internet unencrypted. Add to `.env`:
+
+```
+PORTAL_BIND=0.0.0.0
+FORWARDED_ALLOW_IPS=127.0.0.1
+```
+
+run `cd /opt/reelforge && docker compose up -d`, and in **VPC network → Firewall → Create
+firewall rule** allow ingress **TCP 8000** from `0.0.0.0/0` (name `allow-reelforge`,
+targets: all instances). Undo both when you move to HTTPS.
+
 ## 11. Finish `.env`
 
 ```bash
