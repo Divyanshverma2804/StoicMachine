@@ -77,6 +77,7 @@ Rule of thumb: judge a template or topic on **median** views over **5+ uploads**
 | 8 | **Library** (uploads for voices, music, sfx, backgrounds) | More sounds and looks | After HTTPS |
 | 9 | **Cues** (`[[music:drop]]` markers) | Precise moments | Later |
 | 10 | **silenor.co landing + email capture** | The bottom of the funnel | Separate project |
+| 11 | **Weekly digest**: Sunday push with top / weakest reels, template and topic winners, best hours, queue gaps and what to do next | The weekly review done for you | Built |
 
 ## 5. Weekly rhythm
 

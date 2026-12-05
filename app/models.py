@@ -161,6 +161,15 @@ class AppSetting(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class Digest(Base):
+    """A weekly digest: what worked on the channel and what to do next (see digest.py)."""
+    __tablename__ = "digests"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    data_json  = Column(Text, nullable=False, default="{}")
+
+
 class ReelDraft(Base):
     """Reel Diary — stores scripts as persistent notes (drafts or auto-saved posted reels)."""
     __tablename__ = "diary_drafts"

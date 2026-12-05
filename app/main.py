@@ -27,6 +27,7 @@ from . import series as series_mod
 from .studio import router as studio_router
 from .channel import router as channel_router
 from .series import router as series_router
+from .digest import router as digest_router
 
 log = logging.getLogger("main")
 
@@ -85,6 +86,7 @@ app.state.limiter = limiter
 app.include_router(studio_router)
 app.include_router(channel_router)
 app.include_router(series_router)
+app.include_router(digest_router)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # app.mount("/static", StaticFiles(directory="static"), name="static")

@@ -174,3 +174,9 @@ export const fetchSeries = () => api.get('/series').then(r => r.data)
 export const createSeries = (body) => api.post('/series', body).then(r => r.data)
 export const updateSeries = (id, body) => api.put(`/series/${id}`, body).then(r => r.data)
 export const deleteSeries = (id) => api.delete(`/series/${id}`).then(r => r.data)
+
+// Weekly digest
+export const fetchDigestLatest = () => api.get('/digest/latest').then(r => r.data)
+export const fetchDigest = (id) => api.get(`/digest/${id}`).then(r => r.data)
+export const runDigest = () => api.post('/digest/run').then(r => r.data)
+export const saveDigestSettings = (body) => api.put('/digest/settings', body).then(r => r.data)

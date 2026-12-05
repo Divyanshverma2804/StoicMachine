@@ -4,6 +4,7 @@ scheduler.py — APScheduler background worker.
   • Every 60s:  pick RENDERED jobs whose upload_time <= now → upload to YT
   • Every 5m:   watchdog — reset jobs stuck in 'rendering' for > 20 minutes
   • Every 6h:   refresh YT view counts for all done jobs
+  • Every 15m:  weekly digest, once its day and time have come (digest.py)
   • Every 24h:  delete output video files for old uploaded jobs
                 (keeps the N most-recent done jobs on disk, deletes the rest)
 Runs inside the FastAPI process via lifespan.
@@ -20,6 +21,7 @@ from .media import remove_media, remove_stages, stage_dir
 from . import reel_templates
 from . import ab
 from . import series as series_mod
+from .digest import digest_tick
 from .autopilot import autopilot_tick, INTERVAL_MINUTES as AUTOPILOT_INTERVAL_MINUTES
 
 log = logging.getLogger("scheduler")
@@ -427,6 +429,10 @@ def start_scheduler():
                        id="stats_tick",    replace_existing=True)
     _scheduler.add_job(cleanup_tick,  "interval", hours=24,
                        id="cleanup_tick",  replace_existing=True)
+    # Weekly digest: checks every 15 min whether this week's is due (day/time set in the portal)
+    _scheduler.add_job(digest_tick,   "interval", minutes=15,
+                       id="digest_tick",   replace_existing=True, max_instances=1,
+                       next_run_time=datetime.now(timezone.utc) + timedelta(minutes=2))
     # Autopilot: LLM-written reels when the queue runs dry (no-op without GROQ_API_KEY).
     # First run 5 min after startup so a restart doesn't instantly generate.
     _scheduler.add_job(autopilot_tick, "interval", minutes=max(AUTOPILOT_INTERVAL_MINUTES, 5),

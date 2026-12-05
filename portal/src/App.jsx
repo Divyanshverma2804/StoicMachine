@@ -13,13 +13,14 @@ import ReviewFeed, { reviewQueue } from './components/review/ReviewFeed'
 import SettingsView from './components/settings/SettingsView'
 import TemplatesView from './components/studio/TemplatesView'
 import ChannelView from './components/studio/ChannelView'
+import DigestView from './components/studio/DigestView'
 import Login from './components/auth/Login'
 import { fetchMe } from './lib/api'
 import { useJobs } from './hooks/useJobs'
 import { setBadge } from './lib/push'
 
 const MOBILE_QUERY = '(max-width: 820px)'
-const VIEWS = ['review', 'queue', 'new', 'calendar', 'diary', 'analytics', 'templates', 'channel', 'settings']
+const VIEWS = ['review', 'queue', 'new', 'calendar', 'diary', 'analytics', 'templates', 'channel', 'digest', 'settings']
 
 const viewFromUrl = () => {
   const v = new URLSearchParams(window.location.search).get('view')
@@ -85,6 +86,7 @@ function Shell() {
     const url = new URL(window.location.href)
     url.searchParams.set('view', t)
     url.searchParams.delete('job')
+    url.searchParams.delete('id')
     window.history.replaceState(null, '', url)
   }
 
@@ -93,7 +95,7 @@ function Shell() {
 
   // Service worker messages: a push arrived (refresh), or a notification was tapped (navigate)
   useEffect(() => {
-    const onPush = () => { qc.invalidateQueries(['jobs']); qc.invalidateQueries(['autopilot']) }
+    const onPush = () => { qc.invalidateQueries(['jobs']); qc.invalidateQueries(['autopilot']); qc.invalidateQueries(['digest']) }
     const onNav = () => { const v = viewFromUrl(); if (v) setTabState(v); onPush() }
     window.addEventListener('rf_push', onPush)
     window.addEventListener('rf_navigate', onNav)
@@ -130,6 +132,7 @@ function DesktopShell({ tab, setTab, reviewCount, onOpenInQueue }) {
         {pane('analytics', <AnalyticsTab />)}
         {tab === 'templates' && pane('templates', <TemplatesView />)}
         {tab === 'channel' && pane('channel', <ChannelView />)}
+        {tab === 'digest' && pane('digest', <DigestView onNavigate={setTab} />)}
         {tab === 'settings' && pane('settings', <SettingsView />)}
       </main>
     </>
@@ -145,7 +148,7 @@ const MOBILE_TABS = [
   { id: 'channel',  label: 'Channel',  Icon: TrendingUp },
   { id: 'settings', label: 'More',     Icon: Menu },
 ]
-const SUB_VIEWS = { calendar: 'Calendar', diary: 'Diary', analytics: 'Analytics', templates: 'Templates' }
+const SUB_VIEWS = { digest: 'Weekly digest', calendar: 'Calendar', diary: 'Diary', analytics: 'Analytics', templates: 'Templates' }
 
 function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
   const sub = SUB_VIEWS[tab]
@@ -180,6 +183,7 @@ function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
         {tab === 'analytics' && <AnalyticsTab />}
         {tab === 'templates' && <TemplatesView />}
         {tab === 'channel' && <ChannelView />}
+        {tab === 'digest' && <DigestView onNavigate={setTab} />}
       </main>
 
       <nav style={{
