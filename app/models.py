@@ -43,6 +43,8 @@ class ReelJob(Base):
 
     category      = Column(String(64), nullable=True, default="uncategorized")
     views         = Column(Integer, nullable=True, default=0)
+    likes         = Column(Integer, nullable=True, default=None)
+    comments      = Column(Integer, nullable=True, default=None)
     privacy       = Column(String(16), nullable=True, default=None)  # None = use YT_PRIVACY env
     voice         = Column(String(128), nullable=True, default=None)  # voice filename e.g. voice_ref_cilian_murphy.wav
     source        = Column(String(16), nullable=True, default="manual")  # "manual" | "autopilot" (LLM-generated, needs review)
@@ -78,6 +80,8 @@ class ReelJob(Base):
             "retry_count":  self.retry_count,
             "category":     self.category or "uncategorized",
             "views":        self.views or 0,
+            "likes":        self.likes,
+            "comments":     self.comments,
             "privacy":      self.privacy or None,
             "voice":        self.voice or None,
             "source":       self.source or "manual",
@@ -120,6 +124,15 @@ class ReelTemplate(Base):
             "is_default": bool(self.is_default),
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
+
+
+class AppSetting(Base):
+    """Small key → JSON value store for settings edited in the portal (e.g. channel)."""
+    __tablename__ = "app_settings"
+
+    key        = Column(String(64), primary_key=True)
+    value_json = Column(Text, nullable=False, default="{}")
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class ReelDraft(Base):
@@ -183,6 +196,8 @@ def init_db():
                 ("render_meta", "TEXT DEFAULT NULL"),
                 ("ab_group", "VARCHAR(16) DEFAULT NULL"),
                 ("variant", "VARCHAR(1) DEFAULT NULL"),
+                ("likes", "INTEGER DEFAULT NULL"),
+                ("comments", "INTEGER DEFAULT NULL"),
             ]:
                 col_name, col_spec = col_def
                 if col_name not in col_names:

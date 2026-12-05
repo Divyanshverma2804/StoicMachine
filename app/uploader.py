@@ -114,51 +114,21 @@ def build_yt_title_and_description(
     reel_name: str,
     script: str,
     extra_description: str = "",
+    sections_json: str | None = None,
+    settings: dict | None = None,
 ) -> tuple[str, str]:
     """
-    Build a YouTube Shorts-optimised title (≤100 chars) and description.
-
-    Strategy
-    ─────────
-    title = "<Human Reel Name> #tag1 #tag2 …"   (truncated to 100 chars)
-    Any tags that don't fit in the title are placed at the top of description.
+    YouTube title (<=100 chars) and description, shaped by the channel settings
+    edited in the portal (Channel page): title from the hook or the reel name, brand
+    hashtags first, a few topic hashtags, script, call to action, footer.
+    `extra_description` is kept for older callers; the script is included via the
+    channel's include_script setting.
     """
-    tags        = extract_tags_from_script(script)
-    base_title  = reel_name.replace("_", " ").strip().title()
-    title_limit = YT_TITLE_LIMIT
-
-    # Build title greedily
-    title_tags: list[str] = []
-    desc_tags:  list[str] = []
-    current     = base_title
-
-    for tag in tags:
-        candidate = f"{current} #{tag}"
-        if len(candidate) <= title_limit:
-            current = candidate
-            title_tags.append(tag)
-        else:
-            desc_tags.append(tag)
-
-    title = current
-
-    # Build description
-    desc_parts = []
-    if desc_tags:
-        desc_parts.append(" ".join(f"#{t}" for t in desc_tags))
-    if extra_description:
-        desc_parts.append(extra_description)
-    if YT_DESCRIPTION_FOOTER:
-        desc_parts.append(YT_DESCRIPTION_FOOTER)
-    # Always include all hashtags also in description for discoverability
-    all_hash = " ".join(f"#{t}" for t in tags)
-    desc_parts.append(all_hash)
-
-    description = "\n\n".join(desc_parts)
-    log.info(
-        f"[uploader] title ({len(title)} chars): {title!r}  "
-        f"| title_tags={title_tags}  desc_tags={desc_tags}"
-    )
+    from . import channel
+    s = settings or channel.get()
+    title, description = channel.build(reel_name, script, sections_json,
+                                       extract_tags_from_script(script), s, YT_TITLE_LIMIT)
+    log.info(f"[uploader] title ({len(title)} chars): {title!r}")
     return title, description
 
 
@@ -230,11 +200,11 @@ def upload_video(
     return video_id
 
 
-def fetch_video_stats(video_id: str) -> dict:
+def fetch_video_stats(video_id: str) -> dict | None:
     """
     Fetch statistics for a single YouTube video via the Data API.
-    Returns a dict with integer keys: viewCount, likeCount, commentCount.
-    Returns zeros on any error so the caller never needs to handle exceptions.
+    Returns a dict with integer keys: viewCount, likeCount, commentCount,
+    or None on any error (so a failed call never overwrites real numbers with 0).
     """
     try:
         creds   = _get_credentials()
@@ -246,7 +216,7 @@ def fetch_video_stats(video_id: str) -> dict:
         items = resp.get("items", [])
         if not items:
             log.warning(f"[stats] No items returned for video {video_id}")
-            return {"viewCount": 0, "likeCount": 0, "commentCount": 0}
+            return None
         stats = items[0].get("statistics", {})
         return {
             "viewCount":    int(stats.get("viewCount",    0)),
@@ -255,4 +225,4 @@ def fetch_video_stats(video_id: str) -> dict:
         }
     except Exception as exc:
         log.error(f"[stats] fetch_video_stats({video_id}) failed: {exc}")
-        return {"viewCount": 0, "likeCount": 0, "commentCount": 0}
+        return None

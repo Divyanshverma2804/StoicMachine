@@ -24,6 +24,7 @@ from .auth import require_auth, check_password, set_session_cookie, clear_sessio
 from .media import thumbnail_for, remove_media, remove_stages
 from . import ab
 from .studio import router as studio_router
+from .channel import router as channel_router
 
 log = logging.getLogger("main")
 
@@ -80,6 +81,7 @@ else:
     log.warning("portal/dist not found — run `npm run build` inside portal/")
 app.state.limiter = limiter
 app.include_router(studio_router)
+app.include_router(channel_router)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -575,6 +577,7 @@ def _do_upload_now(job_id: int):
             reel_name         = job.reel_name,
             script            = job.script,
             extra_description = job.script[:500],
+            sections_json     = job.sections_json,
         )
         tags     = extract_tags_from_script(job.script)
         privacy  = job.privacy
@@ -852,11 +855,15 @@ async def refresh_stats(request: Request, job_id: int, _user: str = Depends(requ
     db.close()
 
     stats = fetch_video_stats(yt_id)
+    if stats is None:
+        raise HTTPException(502, "YouTube didn't return stats for this video. Try again later.")
 
     db2  = Session()
     job2 = db2.query(ReelJob).filter(ReelJob.id == job_id).first()
     if job2:
         job2.views      = stats["viewCount"]
+        job2.likes      = stats["likeCount"]
+        job2.comments   = stats["commentCount"]
         job2.updated_at = datetime.utcnow()
         db2.commit()
     db2.close()

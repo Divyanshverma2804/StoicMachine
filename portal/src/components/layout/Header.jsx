@@ -9,6 +9,7 @@ const TABS = [
   { id: 'diary',     label: 'diary'     },
   { id: 'analytics', label: 'analytics' },
   { id: 'templates', label: 'templates' },
+  { id: 'channel',   label: 'channel'   },
   { id: 'settings',  label: 'settings'  },
 ]
 

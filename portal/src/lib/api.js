@@ -146,6 +146,14 @@ export const addVariant = (id, body) => api.post(`/jobs/${id}/variant`, body).th
 export const fetchAbGroup = (group) => api.get(`/ab/${group}`).then(r => r.data)
 export const pickWinner = (group, jobId) => api.post(`/ab/${group}/pick`, { job_id: jobId }).then(r => r.data)
 export const fetchTemplateStats = () => api.get('/templates/stats').then(r => r.data)
+export const fetchStarters = () => api.get('/templates/starters').then(r => r.data)
+export const loadStarters = (names) => api.post('/templates/starters', { names }).then(r => r.data)
+
+// ── Channel ───────────────────────────────────────────────
+export const fetchChannelSettings = () => api.get('/channel/settings').then(r => r.data)
+export const saveChannelSettings = (s) => api.put('/channel/settings', s).then(r => r.data)
+export const previewChannel = (body) => api.post('/channel/preview', body).then(r => r.data)
+export const fetchPulse = (refresh) => api.get('/channel/pulse', { params: refresh ? { refresh: true } : {} }).then(r => r.data)
 
 // FastAPI error text for toasts
 export const errorText = (e, fallback = 'something went wrong') =>

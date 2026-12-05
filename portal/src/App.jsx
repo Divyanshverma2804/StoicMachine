@@ -12,13 +12,14 @@ import AnalyticsTab from './components/analytics/AnalyticsView'
 import ReviewFeed, { reviewQueue } from './components/review/ReviewFeed'
 import SettingsView from './components/settings/SettingsView'
 import TemplatesView from './components/studio/TemplatesView'
+import ChannelView from './components/studio/ChannelView'
 import Login from './components/auth/Login'
 import { fetchMe } from './lib/api'
 import { useJobs } from './hooks/useJobs'
 import { setBadge } from './lib/push'
 
 const MOBILE_QUERY = '(max-width: 820px)'
-const VIEWS = ['review', 'queue', 'new', 'calendar', 'diary', 'analytics', 'templates', 'settings']
+const VIEWS = ['review', 'queue', 'new', 'calendar', 'diary', 'analytics', 'templates', 'channel', 'settings']
 
 const viewFromUrl = () => {
   const v = new URLSearchParams(window.location.search).get('view')
@@ -128,6 +129,7 @@ function DesktopShell({ tab, setTab, reviewCount, onOpenInQueue }) {
         {pane('diary', <DiaryTab onOpenInQueue={onOpenInQueue} />)}
         {pane('analytics', <AnalyticsTab />)}
         {tab === 'templates' && pane('templates', <TemplatesView />)}
+        {tab === 'channel' && pane('channel', <ChannelView />)}
         {tab === 'settings' && pane('settings', <SettingsView />)}
       </main>
     </>
@@ -142,7 +144,7 @@ const MOBILE_TABS = [
   { id: 'new',      label: 'New',      Icon: Plus },
   { id: 'settings', label: 'Settings', Icon: Settings },
 ]
-const SUB_VIEWS = { calendar: 'Calendar', diary: 'Diary', analytics: 'Analytics', templates: 'Templates' }
+const SUB_VIEWS = { calendar: 'Calendar', diary: 'Diary', analytics: 'Analytics', templates: 'Templates', channel: 'Channel' }
 
 function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
   const sub = SUB_VIEWS[tab]
@@ -175,6 +177,7 @@ function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
         {tab === 'diary' && <DiaryTab onOpenInQueue={onOpenInQueue} />}
         {tab === 'analytics' && <AnalyticsTab />}
         {tab === 'templates' && <TemplatesView />}
+        {tab === 'channel' && <ChannelView />}
       </main>
 
       <nav style={{

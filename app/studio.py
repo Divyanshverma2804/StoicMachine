@@ -104,6 +104,7 @@ def template_stats():
     db = Session()
     try:
         groups: dict[str, list] = {}
+        resonance: dict[str, list] = {}
         wins: dict[str, int] = {}
         for j in db.query(ReelJob).filter(ReelJob.status == JobStatus.done).all():
             try:
@@ -112,6 +113,8 @@ def template_stats():
                 meta = {}
             name = meta.get("template_name") or "before templates"
             groups.setdefault(name, []).append(j.views or 0)
+            if j.likes is not None and (j.views or 0) > 0:
+                resonance.setdefault(name, []).append(1000 * j.likes / j.views)
             if meta.get("ab"):
                 wins[name] = wins.get(name, 0) + 1
         rows = [{
@@ -120,8 +123,52 @@ def template_stats():
             "median_views": int(statistics.median(v)) if v else 0,
             "total_views": sum(v),
             "ab_wins": wins.get(name, 0),
+            "likes_per_1k": round(statistics.median(resonance[name]), 1) if resonance.get(name) else None,
         } for name, v in groups.items()]
         return sorted(rows, key=lambda r: -r["uploads"])
+    finally:
+        db.close()
+
+
+@router.get("/templates/starters")
+def list_starters():
+    """Ready-made Silenor looks, and whether each one is already loaded."""
+    from .starter_templates import STARTERS
+    db = Session()
+    try:
+        have = {t.name: t.id for t in db.query(ReelTemplate).all()}
+        return [{"name": s["name"], "about": s["about"], "template_id": have.get(s["name"])}
+                for s in STARTERS]
+    finally:
+        db.close()
+
+
+@router.post("/templates/starters")
+async def load_starters(request: Request):
+    """Load starter templates. Body: {"names": [...]} or {} for all. Existing names are skipped."""
+    from .starter_templates import STARTERS
+    data = await _body(request)
+    want = data.get("names") or [s["name"] for s in STARTERS]
+    db = Session()
+    try:
+        rt.ensure_default(db)
+        created, skipped, warnings = [], [], []
+        for s in STARTERS:
+            if s["name"] not in want:
+                continue
+            if _name_taken(db, s["name"]):
+                skipped.append(s["name"])
+                continue
+            settings, w = rt.normalize(s["settings"])
+            warnings += [f"{s['name']}: {x}" for x in w]
+            tpl = ReelTemplate(name=s["name"], notes=s["about"], is_default=False,
+                               settings_json=json.dumps(rt.diff(settings)))
+            db.add(tpl)
+            db.flush()
+            created.append({"id": tpl.id, "name": tpl.name})
+        db.commit()
+        log.info(f"[studio] starters loaded: {[c['name'] for c in created]} skipped: {skipped}")
+        return {"created": created, "skipped": skipped, "warnings": warnings}
     finally:
         db.close()
 

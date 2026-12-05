@@ -150,6 +150,7 @@ def upload_tick():
                 reel_name         = job.reel_name,
                 script            = job.script,
                 extra_description = job.script[:500],
+                sections_json     = job.sections_json,
             )
             tags = extract_tags_from_script(job.script)
             video_id = upload_video(
@@ -301,7 +302,11 @@ def stats_tick():
     for job in jobs:
         try:
             stats = fetch_video_stats(job.yt_video_id)
+            if stats is None:
+                continue
             job.views      = stats["viewCount"]
+            job.likes      = stats["likeCount"]
+            job.comments   = stats["commentCount"]
             job.updated_at = _utcnow()
             log.info(
                 f"[scheduler] stats_tick job #{job.id} '{job.reel_name}' "

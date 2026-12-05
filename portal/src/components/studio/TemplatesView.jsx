@@ -5,7 +5,9 @@ import { Play, Square, RotateCcw, Star, Copy, Plus, Trash2, ChevronDown, Chevron
 import { useTemplates, useTemplateOptions, useTemplate, useTemplateStats } from '../../hooks/useTemplates'
 import {
   createTemplate, updateTemplate, deleteTemplate, makeDefaultTemplate, templateAudioUrl, errorText,
+  fetchStarters, loadStarters,
 } from '../../lib/api'
+import { useQuery } from '@tanstack/react-query'
 
 // ── What the editor shows, group by group ────────────────────────────
 // t: num | bool | color | text | choice | file | words
@@ -169,6 +171,7 @@ export default function TemplatesView() {
           </button>
         </div>
 
+        <StarterPanel onLoaded={(id) => { refresh(); if (id) setSelected(id) }} />
         <StatsPanel />
 
         {list.isLoading && <Muted>loading templates…</Muted>}
@@ -566,7 +569,7 @@ function StatsPanel() {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
           <thead>
             <tr><th style={th}>template</th><th style={th}>uploads</th><th style={th}>median views</th>
-                <th style={th}>total views</th><th style={th}>A/B wins</th></tr>
+                <th style={th}>total views</th><th style={th}>likes / 1k</th><th style={th}>A/B wins</th></tr>
           </thead>
           <tbody>
             {data.map(r => (
@@ -575,6 +578,7 @@ function StatsPanel() {
                 <td style={td}>{r.uploads}</td>
                 <td style={td}>{r.median_views.toLocaleString()}</td>
                 <td style={td}>{r.total_views.toLocaleString()}</td>
+                <td style={td}>{r.likes_per_1k ?? '—'}</td>
                 <td style={td}>{r.ab_wins}</td>
               </tr>
             ))}
@@ -582,6 +586,58 @@ function StatsPanel() {
         </table>
       </div>
       <Muted>Views refresh with ↻ stats on each reel. Compare medians once a template has 5+ uploads.</Muted>
+    </Panel>
+  )
+}
+
+// Ready-made Silenor looks
+function StarterPanel({ onLoaded }) {
+  const qc = useQueryClient()
+  const { data = [] } = useQuery({ queryKey: ['starters'], queryFn: fetchStarters })
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const missing = data.filter(s => !s.template_id)
+
+  const load = async (names) => {
+    setBusy(true)
+    try {
+      const r = await loadStarters(names)
+      qc.invalidateQueries({ queryKey: ['starters'] })
+      onLoaded(r.created[0]?.id)
+      if (r.warnings?.length) toast(`loaded, ${r.warnings.length} warning(s): ${r.warnings[0]}`, { icon: '⚠️', duration: 7000 })
+      else toast.success(`added ${r.created.map(c => c.name).join(', ') || 'nothing new'}`)
+    } catch (e) { toast.error(errorText(e)) } finally { setBusy(false) }
+  }
+
+  if (!data.length) return null
+  return (
+    <Panel pad={0}>
+      <button onClick={() => setOpen(o => !o)} style={groupHead}>
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span style={{ flex: 1, textAlign: 'left' }}>Starter pack · Silenor looks</span>
+        <span style={{ fontSize: 10, color: missing.length ? 'var(--accent)' : 'var(--text-3)' }}>
+          {missing.length ? `${missing.length} to add` : 'all added'}
+        </span>
+      </button>
+      {open && (
+        <div style={{ padding: '0 14px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {data.map(s => (
+            <div key={s.name} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', borderTop: '1px solid var(--line-0)', paddingTop: 8 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 13, color: 'var(--text-0)', fontWeight: 600 }}>{s.name}</div>
+                <Muted>{s.about}</Muted>
+              </div>
+              {s.template_id
+                ? <span style={{ fontSize: 11, color: 'var(--text-3)', paddingTop: 4 }}>added</span>
+                : <SmallBtn onClick={() => load([s.name])}><Plus size={12} /> add</SmallBtn>}
+            </div>
+          ))}
+          {missing.length > 1 && (
+            <div><SmallBtn onClick={() => load(missing.map(s => s.name))}>{busy ? 'adding…' : `add all ${missing.length}`}</SmallBtn></div>
+          )}
+          <Muted>Tip: make Silenor Signature the default so every reel (autopilot too) carries the brand look.</Muted>
+        </div>
+      )}
     </Panel>
   )
 }
