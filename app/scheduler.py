@@ -18,6 +18,7 @@ from .uploader import upload_video, build_yt_title_and_description, extract_tags
 from . import notifier
 from .media import remove_media, remove_stages, stage_dir
 from . import reel_templates
+from . import ab
 from .autopilot import autopilot_tick, INTERVAL_MINUTES as AUTOPILOT_INTERVAL_MINUTES
 
 log = logging.getLogger("scheduler")
@@ -66,8 +67,17 @@ def render_tick():
         job2 = db2.query(ReelJob).filter(ReelJob.id == job_id).first()
         tpl, settings = reel_templates.resolve(db2, job2.template_id)
         meta = {"template_id": tpl.id, "template_name": tpl.name}
+        if job2.variant:
+            meta["variant"] = job2.variant
+        ab.share_voice(db2, job2)
+        # File name carries the job id: two versions (or a re-queued script) never overwrite each other
         output_path = render_reel(job2.reel_name, job2.script, job2.sections_json, voice=job2.voice,
-                                  settings=settings, stage=stage_dir(job_id), meta=meta)
+                                  settings=settings, stage=stage_dir(job_id), meta=meta,
+                                  file_name=f"{job2.reel_name}_{job_id}")
+        old = job2.output_path
+        if old and os.path.abspath(old) != os.path.abspath(output_path) and not (
+                db2.query(ReelJob).filter(ReelJob.output_path == old, ReelJob.id != job_id).first()):
+            remove_media(old)   # older render under the previous naming (unless another job shares it)
         job2.status      = JobStatus.rendered
         job2.output_path = output_path
         job2.render_meta = json.dumps(meta)
@@ -128,6 +138,8 @@ def upload_tick():
         return
 
     for job in jobs:
+        if ab.undecided(db, job):
+            continue   # several versions of this reel: waits until a winner is picked
         log.info(f"[scheduler] upload_tick → job #{job.id} '{job.reel_name}'")
         job.status     = JobStatus.uploading
         job.updated_at = _utcnow()

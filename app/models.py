@@ -48,6 +48,8 @@ class ReelJob(Base):
     source        = Column(String(16), nullable=True, default="manual")  # "manual" | "autopilot" (LLM-generated, needs review)
     template_id   = Column(Integer, nullable=True, default=None)      # ReelTemplate.id; None = the default template
     render_meta   = Column(Text, nullable=True)                       # JSON: what the last render used (template, images, timings)
+    ab_group      = Column(String(16), nullable=True, index=True)     # versions of one script waiting for a winner
+    variant       = Column(String(1), nullable=True)                  # "A", "B", … inside ab_group
 
     created_at    = Column(DateTime, default=datetime.utcnow)
     updated_at    = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -82,6 +84,8 @@ class ReelJob(Base):
             "needs_review": self.needs_review,
             "template_id":  self.template_id,
             "render_meta":  _json_or_none(self.render_meta),
+            "ab_group":     self.ab_group,
+            "variant":      self.variant,
             "created_at":   self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -177,6 +181,8 @@ def init_db():
                 ("source",   "VARCHAR(16) DEFAULT 'manual'"),
                 ("template_id", "INTEGER DEFAULT NULL"),
                 ("render_meta", "TEXT DEFAULT NULL"),
+                ("ab_group", "VARCHAR(16) DEFAULT NULL"),
+                ("variant", "VARCHAR(1) DEFAULT NULL"),
             ]:
                 col_name, col_spec = col_def
                 if col_name not in col_names:

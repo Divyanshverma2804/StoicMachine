@@ -8,10 +8,15 @@ studio.py — API for reel templates and re-rendering.
     PUT    /templates/{id}            save name / notes / settings
     POST   /templates/{id}/default    make it the default
     DELETE /templates/{id}            delete (not the default)
+    GET    /templates/stats           uploads and views per template
     POST   /jobs/{id}/rerender        render again, optionally with another template
+    POST   /jobs/{id}/variant         add a version with another template (A/B)
+    GET    /ab/{group}                the versions side by side + what differs
+    POST   /ab/{group}/pick           keep one version, delete the others
 """
 import json
 import logging
+import statistics
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,7 +24,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from .auth import require_auth
 from .models import Session, ReelJob, ReelTemplate, JobStatus
 from . import reel_templates as rt
-from .media import remove_stages
+from .media import remove_stages, remove_media
+from . import ab
 
 log = logging.getLogger("studio")
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -90,6 +96,34 @@ def list_templates():
 @router.get("/templates/options")
 def template_options():
     return rt.options()
+
+
+@router.get("/templates/stats")
+def template_stats():
+    """Uploaded reels per template (from what each render recorded), for comparing looks."""
+    db = Session()
+    try:
+        groups: dict[str, list] = {}
+        wins: dict[str, int] = {}
+        for j in db.query(ReelJob).filter(ReelJob.status == JobStatus.done).all():
+            try:
+                meta = json.loads(j.render_meta or "{}")
+            except ValueError:
+                meta = {}
+            name = meta.get("template_name") or "before templates"
+            groups.setdefault(name, []).append(j.views or 0)
+            if meta.get("ab"):
+                wins[name] = wins.get(name, 0) + 1
+        rows = [{
+            "template": name,
+            "uploads": len(v),
+            "median_views": int(statistics.median(v)) if v else 0,
+            "total_views": sum(v),
+            "ab_wins": wins.get(name, 0),
+        } for name, v in groups.items()]
+        return sorted(rows, key=lambda r: -r["uploads"])
+    finally:
+        db.close()
 
 
 @router.get("/templates/audio")
@@ -228,5 +262,106 @@ async def rerender_job(job_id: int, request: Request):
         db.commit()
         log.info(f"[studio] job #{job.id} queued for re-render (template={job.template_id})")
         return {"ok": True, "job": job.as_dict()}
+    finally:
+        db.close()
+
+
+# ── A/B versions ──────────────────────────────────────────
+
+def _template_label(db, template_id) -> tuple[int, str, dict]:
+    tpl, settings = rt.resolve(db, template_id)
+    return tpl.id, tpl.name, settings
+
+
+@router.post("/jobs/{job_id}/variant")
+async def add_variant(job_id: int, request: Request):
+    """
+    Add another version of this reel rendered with a different template.
+    Body: template_id (null = default), fresh_background (bool, default true).
+    The new version borrows the original's voice take when the voice settings match.
+    """
+    data = await _body(request)
+    db = Session()
+    try:
+        job = db.query(ReelJob).filter(ReelJob.id == job_id).first()
+        if not job:
+            raise HTTPException(404, "Job not found.")
+        if job.status in (JobStatus.uploading, JobStatus.done):
+            raise HTTPException(409, "It's already on YouTube (or uploading).")
+        tid = data.get("template_id")
+        tid = int(tid) if tid not in (None, "") else None
+        if tid is not None:
+            _get(db, tid)
+        group = job.ab_group or ab.new_group()
+        if not job.ab_group:
+            job.ab_group, job.variant = group, "A"
+            db.flush()
+        letter = ab.next_letter(db, group)
+        if not letter:
+            raise HTTPException(409, f"Up to {len(ab.LETTERS)} versions per reel.")
+        new = ab.copy_from(job, template_id=tid, ab_group=group, variant=letter)
+        db.add(new)
+        db.commit()
+        log.info(f"[studio] job #{job.id}: version {letter} added as #{new.id} (template={tid})")
+        return {"ok": True, "job": new.as_dict(), "group": group}
+    finally:
+        db.close()
+
+
+@router.get("/ab/{group}")
+def get_group(group: str):
+    db = Session()
+    try:
+        jobs = ab.members(db, group)
+        if not jobs:
+            raise HTTPException(404, "No versions found (a winner may already have been picked).")
+        versions, settings = [], []
+        for j in jobs:
+            tid, name, s = _template_label(db, j.template_id)
+            settings.append(s)
+            versions.append({**j.as_dict(), "template_name": name, "template_resolved_id": tid})
+        return {"group": group, "versions": versions, "differences": ab.differences(settings)}
+    finally:
+        db.close()
+
+
+@router.post("/ab/{group}/pick")
+async def pick_winner(group: str, request: Request):
+    """Keep one version (body: job_id). The others are deleted with their files."""
+    data = await _body(request)
+    db = Session()
+    try:
+        jobs = ab.members(db, group)
+        winner = next((j for j in jobs if j.id == int(data.get("job_id") or 0)), None)
+        if not winner:
+            raise HTTPException(404, "That version isn't in this group.")
+        if winner.status != JobStatus.rendered:
+            raise HTTPException(409, "Only a rendered version can win.")
+        losers = [j for j in jobs if j.id != winner.id]
+        busy = [j for j in losers if j.status in (JobStatus.rendering, JobStatus.uploading)]
+        if busy:
+            raise HTTPException(409, f"Version {busy[0].variant} is {busy[0].status.value}. Pick when it's finished.")
+        meta = json.loads(winner.render_meta or "{}") if winner.render_meta else {}
+        meta["ab"] = {
+            "variant": winner.variant,
+            "beat": [{"variant": j.variant,
+                      "template_name": (json.loads(j.render_meta or "{}") or {}).get("template_name")}
+                     for j in losers],
+            "picked_at": datetime.utcnow().isoformat(),
+        }
+        winner.render_meta = json.dumps(meta)
+        if not winner.upload_time:
+            winner.upload_time = next((j.upload_time for j in losers if j.upload_time), None)
+        if not winner.privacy:
+            winner.privacy = next((j.privacy for j in losers if j.privacy), None)
+        for j in losers:
+            remove_media(j.output_path)
+            remove_stages(j.id)
+            db.delete(j)
+        winner.ab_group, winner.variant = None, None
+        winner.updated_at = datetime.utcnow()
+        db.commit()
+        log.info(f"[studio] A/B {group}: kept #{winner.id}, deleted {[j.id for j in losers]}")
+        return {"ok": True, "job": winner.as_dict(), "deleted": len(losers)}
     finally:
         db.close()

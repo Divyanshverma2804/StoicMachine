@@ -9,7 +9,8 @@ import {
   useSetJobPrivacy, useUploadNow, useRefreshStats,
 } from '../../hooks/useJobs'
 import { jobVideoUrl } from '../../lib/api'
-import { useTemplates, useRerender } from '../../hooks/useTemplates'
+import { useTemplates, useRerender, useAddVariant } from '../../hooks/useTemplates'
+import ABCompare from '../studio/ABCompare'
 
 const PRIVACY_OPTS = [
   { value: 'public',   label: '🌍 pub'  },
@@ -27,6 +28,9 @@ export default function JobCard({ job, selected, onToggleSelect }) {
   const [rrTemplate, setRrTemplate] = useState('')
   const [freshVoice, setFreshVoice] = useState(false)
   const [freshBg, setFreshBg] = useState(false)
+  const [showVariant, setShowVariant] = useState(false)
+  const [varTemplate, setVarTemplate] = useState('')
+  const [comparing, setComparing] = useState(false)
 
   const retryJob     = useRetryJob()
   const deleteJob    = useDeleteJob()
@@ -35,6 +39,7 @@ export default function JobCard({ job, selected, onToggleSelect }) {
   const uploadNow    = useUploadNow()
   const refreshStats = useRefreshStats()
   const rerender     = useRerender()
+  const addVariant   = useAddVariant()
   const { data: tplData } = useTemplates()
 
   const id = String(job.id)
@@ -42,6 +47,8 @@ export default function JobCard({ job, selected, onToggleSelect }) {
   const isAuto     = job.source === 'autopilot'
   const canPreview = !!job.output_path && ['rendered', 'failed', 'done'].includes(job.status)
   const canRerender = ['rendered', 'failed'].includes(job.status)
+  const canVariant  = ['pending', 'rendering', 'rendered', 'failed'].includes(job.status)
+  const isAB        = !!job.ab_group
   const meta = job.render_meta || {}
   const defaultId = tplData?.default_id
   const tplName = tplData?.templates?.find(t => t.id === (job.template_id || defaultId))?.name
@@ -149,6 +156,13 @@ export default function JobCard({ job, selected, onToggleSelect }) {
                 {job.category}
               </span>
             )}
+            {isAB && (
+              <span title='one of several versions of this script; keep one in compare' style={{
+                fontSize: 10, color: '#000', background: 'var(--accent)', padding: '1px 6px', borderRadius: 2, fontWeight: 700,
+              }}>
+                version {job.variant}
+              </span>
+            )}
             {tplName && (
               <span title={renderedWith && renderedWith !== tplName
                       ? `rendered with ${renderedWith}, will use ${tplName} next time`
@@ -239,7 +253,13 @@ export default function JobCard({ job, selected, onToggleSelect }) {
           </Btn>
         )}
 
-        {isRendered && (
+        {isAB && (
+          <Btn size='sm' variant='success' onClick={() => setComparing(true)}>
+            ⇆ compare &amp; keep
+          </Btn>
+        )}
+
+        {isRendered && !isAB && (
           <>
             <Btn size='sm' onClick={() => setShowTimePicker(v => !v)}>
               {showTimePicker ? 'cancel' : 'schedule'}
@@ -273,6 +293,13 @@ export default function JobCard({ job, selected, onToggleSelect }) {
         {canRerender && (
           <Btn size='sm' onClick={openRerender} title='render again, optionally with another template'>
             {showRerender ? 'cancel' : '↻ re-render'}
+          </Btn>
+        )}
+
+        {canVariant && (
+          <Btn size='sm' onClick={() => { setVarTemplate(''); setShowVariant(v => !v) }}
+               title='render this script again with another template, then compare'>
+            {showVariant ? 'cancel' : '+ version'}
           </Btn>
         )}
 
@@ -318,6 +345,31 @@ export default function JobCard({ job, selected, onToggleSelect }) {
           />
         </div>
       )}
+
+      {/* New version panel */}
+      {showVariant && canVariant && (
+        <div style={{
+          marginTop: 10, padding: '10px 12px', background: 'var(--bg-2)',
+          border: '1px solid var(--line-1)', borderRadius: 3,
+          display: 'flex', flexDirection: 'column', gap: 8, fontSize: 11, color: 'var(--text-1)',
+        }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ color: 'var(--text-2)' }}>new version with</span>
+            <TemplateSelect value={varTemplate} onChange={setVarTemplate} />
+            <Btn size='sm' variant='success' disabled={addVariant.isPending}
+                 onClick={() => addVariant.mutate({ id, template_id: varTemplate || null },
+                                                  { onSuccess: () => setShowVariant(false) })}>
+              {addVariant.isPending ? 'queueing…' : 'queue it'}
+            </Btn>
+          </div>
+          <div style={{ color: 'var(--text-3)' }}>
+            Same script, rendered with this template. It reuses this reel's voice when the voice settings
+            match. Neither version uploads until you compare them and keep one.
+          </div>
+        </div>
+      )}
+
+      {comparing && isAB && <ABCompare group={job.ab_group} onClose={() => setComparing(false)} />}
 
       {/* Re-render panel */}
       {showRerender && canRerender && (

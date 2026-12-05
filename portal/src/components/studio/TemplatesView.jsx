@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Play, Square, RotateCcw, Star, Copy, Plus, Trash2, ChevronDown, ChevronRight } from 'lucide-react'
-import { useTemplates, useTemplateOptions, useTemplate } from '../../hooks/useTemplates'
+import { useTemplates, useTemplateOptions, useTemplate, useTemplateStats } from '../../hooks/useTemplates'
 import {
   createTemplate, updateTemplate, deleteTemplate, makeDefaultTemplate, templateAudioUrl, errorText,
 } from '../../lib/api'
@@ -168,6 +168,8 @@ export default function TemplatesView() {
             <Plus size={12} /> new
           </button>
         </div>
+
+        <StatsPanel />
 
         {list.isLoading && <Muted>loading templates…</Muted>}
         {list.isError && <Muted>could not load templates: {errorText(list.error)}</Muted>}
@@ -550,3 +552,36 @@ function SmallBtn({ children, onClick, danger }) {
 const Muted = ({ children, style }) => (
   <div style={{ fontSize: 11, color: 'var(--text-2)', lineHeight: 1.5, ...style }}>{children}</div>
 )
+
+// Which template does better on the channel (uploaded reels only)
+function StatsPanel() {
+  const { data = [] } = useTemplateStats()
+  if (!data.length) return null
+  const th = { textAlign: 'left', padding: '4px 8px', color: 'var(--text-2)', fontWeight: 400 }
+  const td = { padding: '4px 8px', color: 'var(--text-0)', borderTop: '1px solid var(--line-0)' }
+  return (
+    <Panel>
+      <div style={{ fontSize: 10, color: 'var(--text-2)', letterSpacing: '0.1em' }}>ON YOUTUBE · BY TEMPLATE</div>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <thead>
+            <tr><th style={th}>template</th><th style={th}>uploads</th><th style={th}>median views</th>
+                <th style={th}>total views</th><th style={th}>A/B wins</th></tr>
+          </thead>
+          <tbody>
+            {data.map(r => (
+              <tr key={r.template}>
+                <td style={td}>{r.template}</td>
+                <td style={td}>{r.uploads}</td>
+                <td style={td}>{r.median_views.toLocaleString()}</td>
+                <td style={td}>{r.total_views.toLocaleString()}</td>
+                <td style={td}>{r.ab_wins}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Muted>Views refresh with ↻ stats on each reel. Compare medians once a template has 5+ uploads.</Muted>
+    </Panel>
+  )
+}

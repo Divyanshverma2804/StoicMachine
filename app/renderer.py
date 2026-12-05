@@ -1234,6 +1234,7 @@ def render_reel(
     settings: dict | None = None,
     stage: str | None = None,
     meta: dict | None = None,
+    file_name: str | None = None,
 ) -> str:
     """
     Renders a single reel. Returns output .mp4 path.
@@ -1247,6 +1248,7 @@ def render_reel(
         settings:      full template settings (reel_templates.resolve); None = defaults
         stage:         folder for saved stages (voice, timings, images) to reuse
         meta:          dict filled with what this render used
+        file_name:     output file name without .mp4 (default: reel_name)
     """
     if settings is None:
         from .reel_templates import normalize
@@ -1260,7 +1262,7 @@ def render_reel(
         os.makedirs(stage, exist_ok=True)
     sections = json.loads(sections_json) if sections_json else None
 
-    safe_name   = re.sub(r"[^\w]", "_", reel_name).lower()
+    safe_name   = re.sub(r"[^\w]", "_", file_name or reel_name).lower()
     voice_mp3   = os.path.join(OUTPUT_FOLDER, f"_tmp_voice_{safe_name}.mp3")
     voice_wav   = os.path.join(OUTPUT_FOLDER, f"_tmp_voice_{safe_name}_align.wav")
     output_path = os.path.join(OUTPUT_FOLDER, f"{safe_name}.mp4")

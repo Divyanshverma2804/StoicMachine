@@ -17,6 +17,8 @@ export default function SubmitForm() {
   const [privacy, setPrivacy] = useState('')
   const [voice, setVoice] = useState('')
   const [templateId, setTemplateId] = useState(() => Number(localStorage.getItem('rf_template')) || '')
+  const [abOn, setAbOn] = useState(false)
+  const [templateB, setTemplateB] = useState('')
   const mutation = useSubmitBatch()
 
   const reelCount = (content.match(/^# ReelName:/gm) || []).length
@@ -43,6 +45,7 @@ export default function SubmitForm() {
         privacy,
         voice,
         templateId,
+        templateBId: abOn ? (templateB || 'default') : '',
       })
       setContent('')
       sessionStorage.removeItem('rf_content')
@@ -138,6 +141,20 @@ export default function SubmitForm() {
             setTemplateId(v)
             v ? localStorage.setItem('rf_template', String(v)) : localStorage.removeItem('rf_template')
           }} style={{ width: '100%', maxWidth: 360 }} />
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8, fontSize: 11, color: 'var(--text-1)', cursor: 'pointer' }}>
+            <input type='checkbox' checked={abOn} onChange={e => setAbOn(e.target.checked)}
+                   style={{ accentColor: 'var(--accent)' }} />
+            make 2 versions (A/B) and pick the better one in review
+          </label>
+          {abOn && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11, color: 'var(--text-2)' }}>version B</span>
+              <TemplateSelect value={templateB} onChange={setTemplateB} style={{ flex: 1, maxWidth: 300 }} />
+              {String(templateB || '') === String(templateId || '') && (
+                <span style={{ fontSize: 10, color: '#f5a623' }}>same template: only the images will differ</span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Voice selector */}
@@ -197,7 +214,7 @@ export default function SubmitForm() {
           {mutation.isLoading
             ? 'queueing…'
             : reelCount > 0
-              ? `queue ${reelCount} reel${reelCount !== 1 ? 's' : ''} →`
+              ? `queue ${reelCount} reel${reelCount !== 1 ? 's' : ''}${abOn ? ' × 2 versions' : ''} →`
               : 'paste a script above'}
         </Btn>
       </div>

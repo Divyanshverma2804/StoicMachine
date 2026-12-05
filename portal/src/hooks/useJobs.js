@@ -13,8 +13,8 @@ export const useJobs = () =>
 export const useSubmitBatch = () => {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ contentMd, uploadTime, privacy, voice, templateId }) =>
-      api.submitBatch(contentMd, uploadTime, privacy, voice, templateId),
+    mutationFn: ({ contentMd, uploadTime, privacy, voice, templateId, templateBId }) =>
+      api.submitBatch(contentMd, uploadTime, privacy, voice, templateId, templateBId),
     onSuccess: (data) => {
       qc.invalidateQueries(['jobs'])
       toast.success(`${data.count || 'reels'} queued for processing`)

@@ -1,14 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, X, FileText, Volume2, VolumeX, PenLine } from 'lucide-react'
+import { Check, X, FileText, Volume2, VolumeX, PenLine, Columns2 } from 'lucide-react'
 import { useJobs, useDeleteJob, useApproveJob, useAutopilot, useRunAutopilot } from '../../hooks/useJobs'
 import { jobVideoUrl, jobThumbUrl } from '../../lib/api'
+import ABCompare from '../studio/ABCompare'
 
-// Reels that still need a decision: rendered with no upload time.
+// Reels that still need a decision: rendered with no upload time, plus versions
+// of a script waiting for a winner (one slide per group, the first rendered one).
 // Autopilot ones first (they're why you got a notification), then newest first.
-export const reviewQueue = (jobs) =>
-  jobs
-    .filter(j => j.status === 'rendered' && !j.upload_time)
+export const reviewQueue = (jobs) => {
+  const seen = new Set()
+  return jobs
+    .filter(j => j.status === 'rendered' && (!j.upload_time || j.ab_group))
+    .sort((a, b) => (a.variant || '').localeCompare(b.variant || ''))
+    .filter(j => {
+      if (!j.ab_group) return true
+      if (seen.has(j.ab_group)) return false
+      seen.add(j.ab_group)
+      return true
+    })
+    .map(j => j.ab_group ? { ...j, versions: jobs.filter(x => x.ab_group === j.ab_group).length } : j)
     .sort((a, b) => (b.needs_review - a.needs_review) || (b.id - a.id))
+}
 
 export default function ReviewFeed() {
   const { data: jobs = [], isLoading } = useJobs()
@@ -87,6 +99,7 @@ function ReelSlide({ job, index, total, isActive, isNear, muted, onToggleMute })
   const [sheet, setSheet] = useState(false)
   const [showScript, setShowScript] = useState(false)
   const [armDelete, setArmDelete] = useState(false)
+  const [comparing, setComparing] = useState(false)
   const del = useDeleteJob()
 
   useEffect(() => {
@@ -151,6 +164,7 @@ function ReelSlide({ job, index, total, isActive, isNear, muted, onToggleMute })
           background: 'linear-gradient(transparent, rgba(0,0,0,0.75))',
         }}>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+            {job.ab_group && <Chip color='#00e5a0'>{job.versions} versions</Chip>}
             {job.source === 'autopilot' && <Chip color='#f5a623'>autopilot</Chip>}
             {job.category && job.category !== 'uncategorized' && <Chip>{job.category}</Chip>}
             {job.privacy && <Chip>{job.privacy}</Chip>}
@@ -168,9 +182,15 @@ function ReelSlide({ job, index, total, isActive, isNear, muted, onToggleMute })
           position: 'absolute', right: 10, bottom: 'calc(24px + env(safe-area-inset-bottom))',
           display: 'flex', flexDirection: 'column', gap: 18, alignItems: 'center',
         }}>
-          <RailButton label='approve' onClick={() => setSheet(true)} bg='var(--accent)' color='#000'>
-            <Check size={26} strokeWidth={3} />
-          </RailButton>
+          {job.ab_group ? (
+            <RailButton label='compare' onClick={() => setComparing(true)} bg='var(--accent)' color='#000'>
+              <Columns2 size={24} strokeWidth={2.5} />
+            </RailButton>
+          ) : (
+            <RailButton label='approve' onClick={() => setSheet(true)} bg='var(--accent)' color='#000'>
+              <Check size={26} strokeWidth={3} />
+            </RailButton>
+          )}
           <RailButton label={armDelete ? 'sure?' : 'reject'} onClick={reject}
                       bg={armDelete ? '#ff4444' : 'rgba(0,0,0,0.55)'} disabled={del.isPending}>
             <X size={24} strokeWidth={2.5} />
@@ -196,6 +216,7 @@ function ReelSlide({ job, index, total, isActive, isNear, muted, onToggleMute })
       </div>
 
       {sheet && <ApproveSheet job={job} onClose={() => setSheet(false)} />}
+      {comparing && <ABCompare group={job.ab_group} onClose={() => setComparing(false)} />}
     </section>
   )
 }

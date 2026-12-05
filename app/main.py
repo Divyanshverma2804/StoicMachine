@@ -22,6 +22,7 @@ from .uploader import upload_video, build_yt_title_and_description, extract_tags
 from . import autopilot, webpush, notifier
 from .auth import require_auth, check_password, set_session_cookie, clear_session_cookie
 from .media import thumbnail_for, remove_media, remove_stages
+from . import ab
 from .studio import router as studio_router
 
 log = logging.getLogger("main")
@@ -293,10 +294,13 @@ async def submit_content(
     privacy: str     = Form(""),
     voice: str       = Form(""),
     template_id: str = Form(""),
+    template_b_id: str = Form(""),       # set = also render a version B with this template ("default" = default)
     _user: str = Depends(require_auth),
 ):
     reels = parse_content_md(content_md)
     tpl_id = int(template_id) if template_id.strip().isdigit() else None
+    make_b = bool(template_b_id.strip())
+    tpl_b  = int(template_b_id) if template_b_id.strip().isdigit() else None
     if not reels:
         raise HTTPException(400, "No reels found. Check your content.md format.")
 
@@ -338,7 +342,12 @@ async def submit_content(
             voice         = voice if voice.strip() else None,
             template_id   = tpl_id,
         )
+        if make_b:
+            job.ab_group, job.variant = ab.new_group(), "A"
         db.add(job)
+        if make_b:
+            db.add(ab.copy_from(job, template_id=tpl_b, ab_group=job.ab_group, variant="B",
+                                upload_time=upload_dt))
         created.append(reel["name"])
 
     db.commit()
@@ -612,6 +621,9 @@ async def upload_now(
     if not job.output_path:
         db.close()
         raise HTTPException(400, "No output file found for this job yet")
+    if ab.undecided(db, job):
+        db.close()
+        raise HTTPException(409, "This reel has other versions. Compare them and keep one first.")
     db.close()
 
     t = threading.Thread(target=_do_upload_now, args=(job_id,), daemon=True)
@@ -669,7 +681,10 @@ async def delete_job(request: Request, job_id: int, _user: str = Depends(require
     # Remove the rendered file (+ thumbnail) too, otherwise rejected reels pile up on disk
     remove_media(job.output_path)
     remove_stages(job.id)
+    group = job.ab_group
     db.delete(job)
+    db.flush()
+    ab.tidy(db, group)   # one version left → it's a normal reel again
     db.commit()
     db.close()
     return {"ok": True}
@@ -776,6 +791,8 @@ async def approve_job(
             raise HTTPException(404, "Job not found")
         if job.status != JobStatus.rendered:
             raise HTTPException(400, f"Job is {job.status.value}; only rendered reels can be approved")
+        if ab.undecided(db, job):
+            raise HTTPException(409, "This reel has other versions. Compare them and keep one first.")
         if privacy in {"public", "private", "unlisted"}:
             job.privacy = privacy
         if mode == "now":

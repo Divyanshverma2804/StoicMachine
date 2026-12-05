@@ -35,13 +35,15 @@ export const pushTest = () => api.post('/push/test').then(r => r.data)
 export const fetchJobs = () =>
   api.get('/jobs').then(r => r.data)
 
-export const submitBatch = (contentMd, uploadTime, privacy, voice, templateId) => {
+export const submitBatch = (contentMd, uploadTime, privacy, voice, templateId, templateBId) => {
   const fd = new FormData()
   fd.append('content_md', contentMd)
   if (uploadTime) fd.append('upload_time', uploadTime)
   if (privacy) fd.append('privacy', privacy)
   if (voice) fd.append('voice', voice)
   if (templateId) fd.append('template_id', String(templateId))
+  // version B: a template id, or 'default'
+  if (templateBId) fd.append('template_b_id', String(templateBId))
   return api.post('/submit', fd).then(r => r.data)
 }
 
@@ -137,6 +139,13 @@ export const templateAudioUrl = (path) => `/templates/audio?path=${encodeURIComp
 
 // body: { template_id?: number|null, fresh_voice?: bool, fresh_background?: bool }
 export const rerenderJob = (id, body) => api.post(`/jobs/${id}/rerender`, body).then(r => r.data)
+
+// ── A/B versions ──────────────────────────────────────────
+// body: { template_id: number|null }
+export const addVariant = (id, body) => api.post(`/jobs/${id}/variant`, body).then(r => r.data)
+export const fetchAbGroup = (group) => api.get(`/ab/${group}`).then(r => r.data)
+export const pickWinner = (group, jobId) => api.post(`/ab/${group}/pick`, { job_id: jobId }).then(r => r.data)
+export const fetchTemplateStats = () => api.get('/templates/stats').then(r => r.data)
 
 // FastAPI error text for toasts
 export const errorText = (e, fallback = 'something went wrong') =>
