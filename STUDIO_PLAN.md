@@ -149,7 +149,7 @@ Each phase ships on its own and is usable straight away.
 
 | Phase | What you get | Size |
 |---|---|---|
-| **1. Templates** | Template table + editor (Voice, Music, Captions, Visuals). The renderer reads the template instead of constants. Choose a template when queuing. A "Default" template that looks exactly like today. Saved stages + re-render. | Large |
+| **1. Templates** (done) | Template table + editor (Voice, Music, Captions, Visuals). The renderer reads the template instead of constants. Choose a template when queuing. A "Default" template that looks exactly like today. Saved stages + re-render. | Large |
 | **2. Library** | Upload and preview voices, music, sound effects and backgrounds. Templates pick from the library. | Medium |
 | **3. A/B** | "Make 2 versions", side-by-side review, pick the winner, analytics by template. | Medium |
 | **4. Cues** | `[[markers]]` in scripts, cue actions in templates, built-in cues, music from a chosen point in the song. | Medium |

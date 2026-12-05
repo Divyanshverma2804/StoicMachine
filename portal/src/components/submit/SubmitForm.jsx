@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import DateTimePicker from '../ui/DateTimePicker'
 import Btn from '../ui/Btn'
 import VoiceSelector from '../ui/VoiceSelector'
+import TemplateSelect from '../ui/TemplateSelect'
 import { useSubmitBatch } from '../../hooks/useJobs'
 
 const PRIVACY_OPTS = [
@@ -15,6 +16,7 @@ export default function SubmitForm() {
   const [pickedTime, setPickedTime] = useState(null)
   const [privacy, setPrivacy] = useState('')
   const [voice, setVoice] = useState('')
+  const [templateId, setTemplateId] = useState(() => Number(localStorage.getItem('rf_template')) || '')
   const mutation = useSubmitBatch()
 
   const reelCount = (content.match(/^# ReelName:/gm) || []).length
@@ -40,6 +42,7 @@ export default function SubmitForm() {
         uploadTime: pickedTime?.datetimeLocal,
         privacy,
         voice,
+        templateId,
       })
       setContent('')
       sessionStorage.removeItem('rf_content')
@@ -126,6 +129,17 @@ export default function SubmitForm() {
         gap: 16,
         background: 'var(--bg-1)',
       }}>
+        {/* Template */}
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text-2)', letterSpacing: '0.06em', marginBottom: 7 }}>
+            TEMPLATE — look, pacing and music for these reels
+          </div>
+          <TemplateSelect value={templateId} onChange={v => {
+            setTemplateId(v)
+            v ? localStorage.setItem('rf_template', String(v)) : localStorage.removeItem('rf_template')
+          }} style={{ width: '100%', maxWidth: 360 }} />
+        </div>
+
         {/* Voice selector */}
         <div>
           <VoiceSelector value={voice} onChange={setVoice} />

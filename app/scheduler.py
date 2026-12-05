@@ -16,7 +16,8 @@ from .models import Session, ReelJob, ReelDraft, JobStatus
 from .renderer import render_reel
 from .uploader import upload_video, build_yt_title_and_description, extract_tags_from_script, fetch_video_stats
 from . import notifier
-from .media import remove_media
+from .media import remove_media, remove_stages, stage_dir
+from . import reel_templates
 from .autopilot import autopilot_tick, INTERVAL_MINUTES as AUTOPILOT_INTERVAL_MINUTES
 
 log = logging.getLogger("scheduler")
@@ -63,9 +64,13 @@ def render_tick():
     db2 = Session()
     try:
         job2 = db2.query(ReelJob).filter(ReelJob.id == job_id).first()
-        output_path = render_reel(job2.reel_name, job2.script, job2.sections_json, voice=job2.voice)
+        tpl, settings = reel_templates.resolve(db2, job2.template_id)
+        meta = {"template_id": tpl.id, "template_name": tpl.name}
+        output_path = render_reel(job2.reel_name, job2.script, job2.sections_json, voice=job2.voice,
+                                  settings=settings, stage=stage_dir(job_id), meta=meta)
         job2.status      = JobStatus.rendered
         job2.output_path = output_path
+        job2.render_meta = json.dumps(meta)
         job2.error_msg   = None
         job2.updated_at  = _utcnow()
         db2.commit()
@@ -146,7 +151,8 @@ def upload_tick():
             job.status      = JobStatus.done
             job.error_msg   = None
             job.updated_at  = _utcnow()
-            db.commit()   # commit before diary so job.script is readable
+            db.commit()   # commit before diary
+            remove_stages(job.id)   # uploaded: it can't be re-rendered, saved stages aren't needed so job.script is readable
             # Auto-save script to diary (idempotent)
             try:
                 if not db.query(ReelDraft).filter(ReelDraft.reel_job_id == job.id).first():

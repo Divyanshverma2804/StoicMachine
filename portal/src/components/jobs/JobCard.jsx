@@ -2,12 +2,14 @@ import React, { useState } from 'react'
 import StatusBadge from '../ui/StatusBadge'
 import Btn from '../ui/Btn'
 import DateTimePicker from '../ui/DateTimePicker'
+import TemplateSelect from '../ui/TemplateSelect'
 import toast from 'react-hot-toast'
 import {
   useRetryJob, useDeleteJob, useSetUploadTime,
   useSetJobPrivacy, useUploadNow, useRefreshStats,
 } from '../../hooks/useJobs'
 import { jobVideoUrl } from '../../lib/api'
+import { useTemplates, useRerender } from '../../hooks/useTemplates'
 
 const PRIVACY_OPTS = [
   { value: 'public',   label: '🌍 pub'  },
@@ -21,6 +23,10 @@ export default function JobCard({ job, selected, onToggleSelect }) {
   const [isHovered, setIsHovered] = useState(false)
   const [showPreview, setShowPreview] = useState(false)
   const [showScript, setShowScript] = useState(false)
+  const [showRerender, setShowRerender] = useState(false)
+  const [rrTemplate, setRrTemplate] = useState('')
+  const [freshVoice, setFreshVoice] = useState(false)
+  const [freshBg, setFreshBg] = useState(false)
 
   const retryJob     = useRetryJob()
   const deleteJob    = useDeleteJob()
@@ -28,11 +34,33 @@ export default function JobCard({ job, selected, onToggleSelect }) {
   const setPrivacy   = useSetJobPrivacy()
   const uploadNow    = useUploadNow()
   const refreshStats = useRefreshStats()
+  const rerender     = useRerender()
+  const { data: tplData } = useTemplates()
 
   const id = String(job.id)
   const isRendered = job.status === 'rendered'
   const isAuto     = job.source === 'autopilot'
   const canPreview = !!job.output_path && ['rendered', 'failed', 'done'].includes(job.status)
+  const canRerender = ['rendered', 'failed'].includes(job.status)
+  const meta = job.render_meta || {}
+  const defaultId = tplData?.default_id
+  const tplName = tplData?.templates?.find(t => t.id === (job.template_id || defaultId))?.name
+    || meta.template_name
+  const renderedWith = meta.template_name
+
+  const openRerender = () => {
+    setRrTemplate(job.template_id && job.template_id !== defaultId ? job.template_id : '')
+    setFreshVoice(false)
+    setFreshBg(false)
+    setShowRerender(v => !v)
+  }
+
+  const submitRerender = () => {
+    rerender.mutate(
+      { id, template_id: rrTemplate || null, fresh_voice: freshVoice, fresh_background: freshBg },
+      { onSuccess: () => { setShowRerender(false); setShowPreview(false) } },
+    )
+  }
 
   const handleSetTime = () => {
     if (!pickedTime) return
@@ -119,6 +147,19 @@ export default function JobCard({ job, selected, onToggleSelect }) {
                 borderRadius: 2,
               }}>
                 {job.category}
+              </span>
+            )}
+            {tplName && (
+              <span title={renderedWith && renderedWith !== tplName
+                      ? `rendered with ${renderedWith}, will use ${tplName} next time`
+                      : 'template'} style={{
+                fontSize: 10,
+                color: 'var(--text-2)',
+                border: '1px dashed var(--line-2)',
+                padding: '1px 6px',
+                borderRadius: 2,
+              }}>
+                ◧ {renderedWith && renderedWith !== tplName ? `${renderedWith} → ${tplName}` : tplName}
               </span>
             )}
             {job.privacy && (
@@ -229,6 +270,12 @@ export default function JobCard({ job, selected, onToggleSelect }) {
           </>
         )}
 
+        {canRerender && (
+          <Btn size='sm' onClick={openRerender} title='render again, optionally with another template'>
+            {showRerender ? 'cancel' : '↻ re-render'}
+          </Btn>
+        )}
+
         {canPreview && (
           <Btn size='sm' onClick={() => setShowPreview(v => !v)}>
             {showPreview ? 'hide video' : '▶ preview'}
@@ -255,7 +302,7 @@ export default function JobCard({ job, selected, onToggleSelect }) {
       {showPreview && canPreview && (
         <div style={{ marginTop: 10 }}>
           <video
-            src={jobVideoUrl(id)}
+            src={jobVideoUrl(id, meta.rendered_at)}
             controls
             playsInline
             preload='metadata'
@@ -269,6 +316,36 @@ export default function JobCard({ job, selected, onToggleSelect }) {
               display: 'block',
             }}
           />
+        </div>
+      )}
+
+      {/* Re-render panel */}
+      {showRerender && canRerender && (
+        <div style={{
+          marginTop: 10, padding: '10px 12px', background: 'var(--bg-2)',
+          border: '1px solid var(--line-1)', borderRadius: 3,
+          display: 'flex', flexDirection: 'column', gap: 8, fontSize: 11, color: 'var(--text-1)',
+        }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ color: 'var(--text-2)' }}>template</span>
+            <TemplateSelect value={rrTemplate} onChange={setRrTemplate} />
+          </div>
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+            <input type='checkbox' checked={freshVoice} onChange={e => setFreshVoice(e.target.checked)}
+                   style={{ accentColor: 'var(--accent)' }} />
+            new voice take <span style={{ color: 'var(--text-3)' }}>(otherwise reused if the script and voice settings didn't change — much faster)</span>
+          </label>
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+            <input type='checkbox' checked={freshBg} onChange={e => setFreshBg(e.target.checked)}
+                   style={{ accentColor: 'var(--accent)' }} />
+            new background images
+          </label>
+          <div>
+            <Btn size='sm' variant='success' onClick={submitRerender} disabled={rerender.isPending}>
+              {rerender.isPending ? 'queueing…' : 'render again'}
+            </Btn>
+          </div>
+          <div style={{ color: 'var(--text-3)' }}>replaces the current video when it finishes</div>
         </div>
       )}
 

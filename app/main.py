@@ -21,7 +21,8 @@ from .scheduler import start_scheduler, stop_scheduler
 from .uploader import upload_video, build_yt_title_and_description, extract_tags_from_script, fetch_video_stats
 from . import autopilot, webpush, notifier
 from .auth import require_auth, check_password, set_session_cookie, clear_session_cookie
-from .media import thumbnail_for, remove_media
+from .media import thumbnail_for, remove_media, remove_stages
+from .studio import router as studio_router
 
 log = logging.getLogger("main")
 
@@ -77,6 +78,7 @@ if _DIST.exists():
 else:
     log.warning("portal/dist not found — run `npm run build` inside portal/")
 app.state.limiter = limiter
+app.include_router(studio_router)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -290,9 +292,11 @@ async def submit_content(
     per_reel_times: str = Form("{}"),
     privacy: str     = Form(""),
     voice: str       = Form(""),
+    template_id: str = Form(""),
     _user: str = Depends(require_auth),
 ):
     reels = parse_content_md(content_md)
+    tpl_id = int(template_id) if template_id.strip().isdigit() else None
     if not reels:
         raise HTTPException(400, "No reels found. Check your content.md format.")
 
@@ -332,6 +336,7 @@ async def submit_content(
             category      = reel.get("category", "uncategorized"),
             privacy       = privacy if privacy in {"public", "private", "unlisted"} else None,
             voice         = voice if voice.strip() else None,
+            template_id   = tpl_id,
         )
         db.add(job)
         created.append(reel["name"])
@@ -576,6 +581,7 @@ def _do_upload_now(job_id: int):
         job.error_msg   = None
         _log.info(f"[upload_now] job #{job_id} uploaded → {video_id}")
         db.commit()
+        remove_stages(job_id)
         _auto_save_diary(job_id)
     except Exception as e:
         _log.error(f"[upload_now] FAILED job #{job_id}: {e}")
@@ -662,6 +668,7 @@ async def delete_job(request: Request, job_id: int, _user: str = Depends(require
         raise HTTPException(409, f"Job is {job.status.value} right now; delete it once that finishes")
     # Remove the rendered file (+ thumbnail) too, otherwise rejected reels pile up on disk
     remove_media(job.output_path)
+    remove_stages(job.id)
     db.delete(job)
     db.commit()
     db.close()

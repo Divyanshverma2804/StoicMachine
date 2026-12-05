@@ -154,37 +154,16 @@ POWER_WORDS = {
 MAX_RETRY    = int(os.environ.get("RENDER_MAX_RETRY", "3"))
 ALIGN_BACKEND = os.environ.get("ALIGN_BACKEND", "wav2vec2")
 
-# ── Chatterbox per-section delivery ─────────────────────────────────
-# In Chatterbox, higher exaggeration = more emotion but also FASTER speech,
-# and a lower cfg_weight = slower, more deliberate pacing. The old values
-# (exaggeration up to 0.82 with cfg 0.62) made hooks and punches sound rushed.
-# These aim for calm authority: a measured speaker, not a hype reader.
-# Tune without rebuilding via .env, e.g.
-#   TTS_SECTION_PARAMS={"punch": {"exaggeration": 0.7, "cfg_weight": 0.3}}
-SECTION_TTS_PARAMS = {
-    "hook":     {"exaggeration": 0.60, "cfg_weight": 0.40},
-    "conflict": {"exaggeration": 0.55, "cfg_weight": 0.40},
-    "shift":    {"exaggeration": 0.45, "cfg_weight": 0.35},
-    "punch":    {"exaggeration": 0.65, "cfg_weight": 0.35},
-    "engage":   {"exaggeration": 0.45, "cfg_weight": 0.40},
-    "default":  {"exaggeration": 0.50, "cfg_weight": 0.40},
-}
-try:
-    for _k, _v in json.loads(os.environ.get("TTS_SECTION_PARAMS", "") or "{}").items():
-        SECTION_TTS_PARAMS.setdefault(_k, {}).update({p: float(x) for p, x in _v.items()})
-except (ValueError, AttributeError, TypeError) as _e:
-    log.warning(f"[tts] ignoring invalid TTS_SECTION_PARAMS: {_e}")
+# ── Voice delivery and pacing ───────────────────────────────────────
+# Per-section exaggeration / cfg_weight and the pauses come from the reel's
+# template (reel_templates.py: defaults + .env + the template's overrides).
+# In Chatterbox, higher exaggeration = more emotion but also FASTER speech;
+# a lower cfg_weight = slower, more deliberate pacing.
 
-# Silence inserted between sentences, and before each section (seconds).
-# A real speaker breathes between thoughts and lands the punch after a beat.
-PAUSE_SENTENCE = float(os.environ.get("TTS_PAUSE_SENTENCE", "0.28"))
-PAUSE_BEFORE_SECTION = {
-    "conflict": 0.45,
-    "shift":    0.55,
-    "punch":    0.70,
-    "engage":   0.50,
-}
-_PAUSE_SECTION_SCALE = float(os.environ.get("TTS_PAUSE_SECTION_SCALE", "1.0"))
+def _default_voice_cfg() -> dict:
+    from .reel_templates import defaults
+    return defaults()["voice"]
+
 
 # Sentences shorter than this are spoken together with their neighbours
 # ("A bad month. A bad year.") — Chatterbox is unreliable on 1-3 word inputs.
@@ -274,27 +253,26 @@ def _trim_silence(wav, sr: int, keep_head: float = 0.03, keep_tail: float = 0.08
     return x[start:end].view(1, -1)
 
 
-def _section_kwargs(section_key: str, voice: str | None) -> dict:
-    params = SECTION_TTS_PARAMS.get(section_key, SECTION_TTS_PARAMS["default"])
-    exaggeration = params["exaggeration"]
-    cfg_weight   = params["cfg_weight"]
-    # TTS_EXAGGERATION / TTS_CFG_WEIGHT only tune unsectioned scripts ("default").
-    # Set TTS_FORCE_GLOBAL=1 to apply them to every section instead.
-    if section_key == "default" or os.environ.get("TTS_FORCE_GLOBAL") == "1":
-        exaggeration = float(os.environ.get("TTS_EXAGGERATION", exaggeration))
-        cfg_weight   = float(os.environ.get("TTS_CFG_WEIGHT",   cfg_weight))
-
-    # Voice reference: per-reel voice first, then TTS_VOICE_REF
-    ref_clip = None
+def resolve_voice_ref(voice: str | None, vcfg: dict | None = None) -> str:
+    """Voice sample path: the job's voice, then the template's, then TTS_VOICE_REF."""
+    project = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if voice:
-        voices_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "voices")
-        voice_path = os.path.join(voices_dir, voice)
+        voice_path = os.path.join(project, "voices", os.path.basename(voice))
         if os.path.exists(voice_path):
-            ref_clip = voice_path
-        else:
-            log.warning(f"[tts] Voice file not found: {voice_path}, falling back to default")
-    if not ref_clip:
-        ref_clip = os.environ.get("TTS_VOICE_REF", "").strip()
+            return voice_path
+        log.warning(f"[tts] Voice file not found: {voice_path}, falling back")
+    sample = (vcfg or {}).get("sample") or ""
+    if sample and os.path.exists(os.path.join(project, sample)):
+        return os.path.join(project, sample)
+    return os.environ.get("TTS_VOICE_REF", "").strip()
+
+
+def _section_kwargs(section_key: str, voice: str | None, vcfg: dict | None = None) -> dict:
+    vcfg   = vcfg or _default_voice_cfg()
+    params = vcfg["sections"].get(section_key) or vcfg["sections"]["default"]
+    exaggeration = float(params["exaggeration"])
+    cfg_weight   = float(params["cfg_weight"])
+    ref_clip     = resolve_voice_ref(voice, vcfg)
 
     kwargs = dict(exaggeration=exaggeration, cfg_weight=cfg_weight)
     if ref_clip and os.path.exists(ref_clip):
@@ -324,15 +302,17 @@ def _speak_chunk(model, text: str, kwargs: dict):
     return best
 
 
-def _synthesize_section(text: str, section_key: str = "default", voice: str | None = None):
+def _synthesize_section(text: str, section_key: str = "default", voice: str | None = None,
+                        vcfg: dict | None = None):
     """Section text → one waveform tensor (1, N): sentence by sentence with pauses."""
     import torch
+    vcfg   = vcfg or _default_voice_cfg()
     model  = _get_tts_model()
-    kwargs = _section_kwargs(section_key, voice)
+    kwargs = _section_kwargs(section_key, voice, vcfg)
     chunks = _chunk_sentences(_split_sentences(text))
     log.info(f"[tts] {section_key}: {len(chunks)} chunk(s) exag={kwargs['exaggeration']:.2f} "
              f"cfg={kwargs['cfg_weight']:.2f} ref={'audio_prompt_path' in kwargs}")
-    gap   = torch.zeros(1, int(model.sr * PAUSE_SENTENCE))
+    gap   = torch.zeros(1, int(model.sr * float(vcfg["pause_sentence"])))
     parts = []
     for i, chunk in enumerate(chunks):
         if i:
@@ -341,9 +321,10 @@ def _synthesize_section(text: str, section_key: str = "default", voice: str | No
     return torch.cat(parts, dim=1) if parts else torch.zeros(1, 0)
 
 
-def _generate_voice_for_section(text: str, wav_path: str, section_key: str = "default", voice: str | None = None):
+def _generate_voice_for_section(text: str, wav_path: str, section_key: str = "default",
+                               voice: str | None = None, vcfg: dict | None = None):
     import torchaudio as ta
-    ta.save(wav_path, _synthesize_section(text, section_key, voice), _get_tts_model().sr)
+    ta.save(wav_path, _synthesize_section(text, section_key, voice, vcfg), _get_tts_model().sr)
 
 
 def _wav_to_mp3(wav_path: str, mp3_path: str):
@@ -361,14 +342,16 @@ async def generate_voice_sectioned(
     script:   str,
     mp3_out:  str,
     voice: str | None = None,
+    vcfg: dict | None = None,
 ) -> str:
     import torch
     import torchaudio as ta
+    vcfg     = vcfg or _default_voice_cfg()
     wav_path = mp3_out.replace(".mp3", "_voice.wav")
     sr       = _get_tts_model().sr
 
     if not sections:
-        audio = _synthesize_section(script, "default", voice=voice)
+        audio = _synthesize_section(script, "default", voice=voice, vcfg=vcfg)
     else:
         parts = []
         for key in ["hook", "conflict", "shift", "punch", "engage"]:
@@ -376,9 +359,9 @@ async def generate_voice_sectioned(
             if not text:
                 continue
             if parts:
-                pause = PAUSE_BEFORE_SECTION.get(key, 0.45) * _PAUSE_SECTION_SCALE
+                pause = float(vcfg["pause_before"].get(key, 0.45)) * float(vcfg["pause_section_scale"])
                 parts.append(torch.zeros(1, int(sr * pause)))
-            parts.append(_synthesize_section(text, key, voice=voice))
+            parts.append(_synthesize_section(text, key, voice=voice, vcfg=vcfg))
             log.info(f"[tts] Section done: {key}")
         audio = torch.cat(parts, dim=1) if parts else torch.zeros(1, 0)
 
@@ -578,8 +561,17 @@ def make_text_clip(text, font, font_size, color, method="label",
     return TextClip(**kwargs)
 
 
-def contains_power_word(line: str) -> bool:
-    return any(w in POWER_WORDS for w in re.findall(r"\w+", line.lower()))
+def contains_power_word(line: str, words=None) -> bool:
+    words = POWER_WORDS if words is None else set(words)
+    return any(w in words for w in re.findall(r"\w+", line.lower()))
+
+
+def _rgb(hex_color: str, fallback=(255, 255, 255)) -> tuple:
+    try:
+        h = hex_color.lstrip("#")
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    except (ValueError, AttributeError):
+        return fallback
 
 
 def _pill_background(w: int, h: int, duration: float, opacity: float = 0.55) -> ColorClip:
@@ -601,10 +593,11 @@ def _pill_background(w: int, h: int, duration: float, opacity: float = 0.55) -> 
 def build_progress_bar(
     voice_dur: float,
     section_times: dict[str, float],
+    color: tuple = COLOR_BAR,
 ) -> VideoClip:
     BAR_H    = 7
     BAR_Y    = VIDEO_H - BAR_H - 60   # 60px from bottom edge
-    BAR_COLOR = np.array(COLOR_BAR, dtype=np.uint8)    # yellow
+    BAR_COLOR = np.array(color, dtype=np.uint8)
     PULSE_COLOR = np.array((255, 255, 255), dtype=np.uint8)  # white flash on pulse
 
     # Sections where we pulse the bar
@@ -639,9 +632,9 @@ def build_progress_bar(
 # TOP WATERMARK — page name, low opacity, always visible
 # ═══════════════════════════════════════════════════════════════════
 
-def build_watermark(total_dur: float) -> TextClip:
+def build_watermark(total_dur: float, text: str | None = None, opacity: float = 0.28) -> TextClip:
     wm = make_text_clip(
-        PAGE_NAME.upper(),
+        text or PAGE_NAME.upper(),
         font=FONT_GEORGIA,
         font_size=28,
         color=(255, 255, 255),
@@ -650,7 +643,7 @@ def build_watermark(total_dur: float) -> TextClip:
     )
     return (
         wm
-        .with_opacity(0.28)
+        .with_opacity(opacity)
         .with_position(("center", 52))
         .with_duration(total_dur)
     )
@@ -661,26 +654,29 @@ def build_watermark(total_dur: float) -> TextClip:
 # Opacity arc: hook dark → shift lighter → punch darkest
 # ═══════════════════════════════════════════════════════════════════
 
-def build_dynamic_overlay(total_dur: float, section_times: dict) -> VideoClip:
+def build_dynamic_overlay(total_dur: float, section_times: dict, vis: dict | None = None) -> VideoClip:
     """
     Returns a black ColorClip whose opacity changes per section.
     Uses a numpy frame function for smooth transitions.
     """
     # Build a timeline of (time, opacity) keyframes
-    keyframes = [(0.0, OVERLAY_HOOK)]
+    vis = vis or {}
+    o_hook   = vis.get("overlay_hook",   OVERLAY_HOOK)
+    o_engage = vis.get("overlay_engage", OVERLAY_ENGAGE)
+    keyframes = [(0.0, o_hook)]
 
     order_opacity = [
-        ("conflict", OVERLAY_BODY),
-        ("shift",    OVERLAY_SHIFT),
-        ("punch",    OVERLAY_PUNCH),
-        ("engage",   OVERLAY_ENGAGE),
+        ("conflict", vis.get("overlay_body",  OVERLAY_BODY)),
+        ("shift",    vis.get("overlay_shift", OVERLAY_SHIFT)),
+        ("punch",    vis.get("overlay_punch", OVERLAY_PUNCH)),
+        ("engage",   o_engage),
     ]
     for sec, opac in order_opacity:
         t = section_times.get(sec)
         if t is not None:
             keyframes.append((t, opac))
 
-    keyframes.append((total_dur, OVERLAY_ENGAGE))
+    keyframes.append((total_dur, o_engage))
     keyframes.sort(key=lambda x: x[0])
 
     times   = [k[0] for k in keyframes]
@@ -772,6 +768,8 @@ def build_background(
     image2: str,
     total_dur: float,
     shift_time: float | None,
+    zoom_speed: float = 0.008,
+    zoom_pulses: bool = True,
 ) -> list:
     """
     Two background images. If shift_time is available, crossfade
@@ -779,7 +777,9 @@ def build_background(
     This resets viewer attention at the emotional pivot point.
     """
     def zoom_func(t):
-        base   = 1 + 0.008 * t
+        base   = 1 + zoom_speed * t
+        if not zoom_pulses:
+            return base
         pulse  = 0.018 if (5.0  < t < 5.30) else 0.0
         pulse2 = 0.012 if (12.0 < t < 12.25) else 0.0
         return base + pulse + pulse2
@@ -804,7 +804,7 @@ def build_background(
     bg2 = bg2.cropped(x_center=bg2.w/2, width=VIDEO_W, height=VIDEO_H)
 
     def zoom_func2(t):
-        return 1 + 0.008 * t
+        return 1 + zoom_speed * t
 
     bg2 = (
         bg2
@@ -819,7 +819,7 @@ def build_background(
 # OUTRO CLIPS
 # ═══════════════════════════════════════════════════════════════════
 
-def build_outro_clips(voice_duration: float, total_duration: float) -> list:
+def build_outro_clips(voice_duration: float, total_duration: float, outro: dict | None = None) -> list:
     outro_start = voice_duration + SILENCE_BUFFER
     outro_dur   = total_duration - outro_start
     clips       = []
@@ -845,7 +845,8 @@ def build_outro_clips(voice_duration: float, total_duration: float) -> list:
             .with_effects([vfx.FadeIn(OUTRO_FADE_IN), vfx.FadeOut(OUTRO_FADE_OUT)])
         )
 
-    spaced_name = "  ".join(PAGE_NAME.upper())
+    outro       = outro or {}
+    spaced_name = "  ".join((outro.get("title") or PAGE_NAME).upper())
     name_clip = (
         make_text_clip(spaced_name, FONT_GEORGIA, 74, COLOR_WHITE, method="label",
                        size=(TEXT_WIDTH, None))
@@ -856,7 +857,7 @@ def build_outro_clips(voice_duration: float, total_duration: float) -> list:
     clips.append(name_clip)
 
     tagline_clip = (
-        make_text_clip("philosophy for the modern mind", FONT_GEORGIA_I, 32,
+        make_text_clip(outro.get("tagline", "philosophy for the modern mind") or " ", FONT_GEORGIA_I, 32,
                        COLOR_GRAY, method="label", size=(TEXT_WIDTH, None))
         .with_position(("center", TAGLINE_Y)).with_start(outro_start)
         .with_duration(outro_dur)
@@ -876,6 +877,7 @@ def build_subtitle_clips(
     sections:      dict | None,
     stamps:        list[WordStamp],
     section_times: dict[str, float],
+    cap:           dict | None = None,
 ) -> list:
     """
     Hook    → word-by-word flash (each word pops individually)
@@ -885,6 +887,14 @@ def build_subtitle_clips(
     Normal  → white
     All text constrained to TEXT_WIDTH — no cutoff on any device.
     """
+    cap  = cap or {}
+    font = cap.get("font", FONT_PATH)
+    size = lambda k, d: int(cap.get(f"size_{k}", d))
+    col  = lambda k, d: _rgb(cap.get(f"color_{k}", ""), d)
+    wrap_body  = int(cap.get("wrap_body", WRAP_WIDTH_NORMAL))
+    wrap_punch = int(cap.get("wrap_punch", WRAP_WIDTH_PUNCH))
+    text_bottom = int(cap.get("body_bottom_y", TEXT_BOTTOM_Y))
+    power_words = cap.get("power_words")
     subtitle_clips = []
 
     hook_lines   = []
@@ -917,12 +927,27 @@ def build_subtitle_clips(
         is_hook   = any(line.strip() == hl for hl in hook_lines)
         is_punch  = any(line.strip() == pl for pl in punch_lines)
         is_engage = any(line.strip() == el for el in engage_lines)
-        has_power = contains_power_word(line)
+        has_power = contains_power_word(line, power_words)
+
+        # ── HOOK as one line (template hook_style = "line") ──────
+        if is_hook and cap.get("hook_style") == "line":
+            wrapped = textwrap.fill(line, width=WRAP_WIDTH_HOOK)
+            txt = make_text_clip(
+                wrapped, font=font, font_size=size("hook", FONT_SIZE_HOOK),
+                color=col("hook", COLOR_WHITE), method="caption",
+                stroke_color="black", stroke_width=8, size=(TEXT_WIDTH, None),
+            )
+            subtitle_clips.append(
+                txt.with_position(("center", int(cap.get("hook_y", HOOK_Y))))
+                   .with_start(start_t).with_duration(dur)
+                   .with_effects([vfx.FadeIn(0.08), vfx.FadeOut(0.2)])
+            )
+            continue
 
         # ── HOOK: word-by-word flash ─────────────────────────────
         if is_hook:
             words     = line.split()
-            word_dur  = HOOK_WORD_DURATION
+            word_dur  = float(cap.get("hook_word_duration", HOOK_WORD_DURATION))
             # Distribute across available time, capped at word_dur each
             available  = dur
             actual_dur = min(word_dur, available / max(len(words), 1))
@@ -933,15 +958,15 @@ def build_subtitle_clips(
                     break
                 w_clip = make_text_clip(
                     word.upper(),
-                    font=FONT_PATH,
-                    font_size=FONT_SIZE_HOOK,
-                    color=COLOR_WHITE,
+                    font=font,
+                    font_size=size("hook", FONT_SIZE_HOOK),
+                    color=col("hook", COLOR_WHITE),
                     method="caption",
                     stroke_color="black",
                     stroke_width=8,
                     size=(TEXT_WIDTH, None),
                 )
-                y_pos = HOOK_Y
+                y_pos = int(cap.get("hook_y", HOOK_Y))
                 w_clip = (
                     w_clip
                     .with_position(("center", y_pos))
@@ -954,12 +979,12 @@ def build_subtitle_clips(
 
         # ── PUNCH: full screen centered, no fade-out ─────────────
         if is_punch:
-            wrapped = textwrap.fill(line, width=WRAP_WIDTH_PUNCH)
+            wrapped = textwrap.fill(line, width=wrap_punch)
             txt = make_text_clip(
                 wrapped,
-                font=FONT_PATH,
-                font_size=FONT_SIZE_PUNCH,
-                color=COLOR_YELLOW,
+                font=font,
+                font_size=size("punch", FONT_SIZE_PUNCH),
+                color=col("punch", COLOR_YELLOW),
                 method="caption",
                 stroke_color="black",
                 stroke_width=9,
@@ -979,18 +1004,18 @@ def build_subtitle_clips(
 
         # ── ENGAGE ───────────────────────────────────────────────
         if is_engage:
-            wrapped = textwrap.fill(line, width=WRAP_WIDTH_NORMAL)
+            wrapped = textwrap.fill(line, width=wrap_body)
             txt = make_text_clip(
                 wrapped,
-                font=FONT_PATH,
-                font_size=FONT_SIZE_ENGAGE,
-                color=COLOR_GOLD,
+                font=font,
+                font_size=size("engage", FONT_SIZE_ENGAGE),
+                color=col("engage", COLOR_GOLD),
                 method="caption",
                 stroke_color="black",
                 stroke_width=5,
                 size=(TEXT_WIDTH, None),
             )
-            y_pos = max(TEXT_BOTTOM_Y - txt.h, 200)
+            y_pos = max(text_bottom - txt.h, 200)
             txt = (
                 txt
                 .with_position(("center", y_pos))
@@ -1003,19 +1028,25 @@ def build_subtitle_clips(
 
         # ── POWER WORD: yellow + pill background ─────────────────
         if has_power:
-            wrapped = textwrap.fill(line, width=WRAP_WIDTH_NORMAL)
+            wrapped = textwrap.fill(line, width=wrap_body)
             txt = make_text_clip(
                 wrapped,
-                font=FONT_PATH,
-                font_size=FONT_SIZE_POWER,
-                color=COLOR_YELLOW,
+                font=font,
+                font_size=size("power", FONT_SIZE_POWER),
+                color=col("power", COLOR_YELLOW),
                 method="caption",
                 stroke_color="black",
                 stroke_width=6,
                 size=(TEXT_WIDTH, None),
             )
-            y_pos = max(TEXT_BOTTOM_Y - txt.h, 200)
+            y_pos = max(text_bottom - txt.h, 200)
 
+            if not cap.get("power_pill", True):
+                subtitle_clips.append(
+                    txt.with_position(("center", y_pos)).with_start(start_t).with_duration(dur)
+                       .with_effects([vfx.FadeIn(0.25), vfx.FadeOut(0.3)])
+                )
+                continue
             # Dark pill behind the text for readability
             pill = (
                 _pill_background(txt.w, txt.h, dur, opacity=0.50)
@@ -1034,18 +1065,18 @@ def build_subtitle_clips(
             continue
 
         # ── NORMAL ───────────────────────────────────────────────
-        wrapped = textwrap.fill(line, width=WRAP_WIDTH_NORMAL)
+        wrapped = textwrap.fill(line, width=wrap_body)
         txt = make_text_clip(
             wrapped,
-            font=FONT_PATH,
-            font_size=FONT_SIZE_NORMAL,
-            color=COLOR_WHITE,
+            font=font,
+            font_size=size("body", FONT_SIZE_NORMAL),
+            color=col("text", COLOR_WHITE),
             method="caption",
             stroke_color="black",
             stroke_width=5,
             size=(TEXT_WIDTH, None),
         )
-        y_pos = max(TEXT_BOTTOM_Y - txt.h, 200)
+        y_pos = max(text_bottom - txt.h, 200)
         txt = (
             txt
             .with_position(("center", y_pos))
@@ -1062,98 +1093,79 @@ def build_subtitle_clips(
 # AUDIO — music swell at punch + optional impact SFX
 # ═══════════════════════════════════════════════════════════════════
 
+def _project_path(rel: str) -> str:
+    if not rel or os.path.isabs(rel):
+        return rel
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), rel)
+
+
+def _music_clip(path: str, offset: float, dur: float):
+    """`dur` seconds of a track starting at `offset`. Shifts the start back if the
+    track is too short from there, and loops tracks shorter than the reel.
+    Returns (clip, effective_offset) — offset is None when looped."""
+    src = AudioFileClip(path)
+    if src.duration >= offset + dur:
+        return src.subclipped(offset, offset + dur), offset
+    if src.duration >= dur:
+        start = max(src.duration - dur, 0)
+        log.info(f"[audio] music start moved {offset:.1f}s → {start:.1f}s (track is {src.duration:.0f}s)")
+        return src.subclipped(start, start + dur), start
+    log.info(f"[audio] music track ({src.duration:.0f}s) shorter than reel, looping")
+    return src.with_effects([afx.AudioLoop(duration=dur)]), None
+
+
 def build_audio(
     voice_mp3:     str,
     total_dur:     float,
     voice_dur:     float,
     punch_time:    float | None,
+    music:         dict | None = None,
+    sfx:           dict | None = None,
 ) -> CompositeAudioClip:
     """
-    Voice + music with dynamic volume arc:
-      - Base volume 0.08 throughout
-      - Swell to 0.22 at punch section, ramp back down over 3s
-    Optional: impact SFX at punch_time if sfx/impact.mp3 exists.
+    Voice + music with a volume arc from the template:
+      - volume_base throughout
+      - swell to volume_punch as the punch lands (if punch_swell), easing back
+      - optional hit sound at the punch
     """
+    music = music or {}
+    sfx   = sfx or {}
+    vol_base  = float(music.get("volume_base",  MUSIC_VOL_BASE))
+    vol_punch = float(music.get("volume_punch", MUSIC_VOL_PUNCH))
+    track     = _project_path(music.get("track") or MUSIC_FILE)
+    offset    = float(music.get("start_offset", 0.0))
+
     voice       = AudioFileClip(voice_mp3)
     voice_faded = voice.with_effects([afx.AudioFadeOut(0.5)])
+    audio_layers = [voice_faded]
 
-    raw_music = AudioFileClip(MUSIC_FILE).subclipped(0, total_dur)
+    base_clip, eff_offset = _music_clip(track, offset, total_dur)
+    audio_layers.append(
+        base_clip.with_volume_scaled(vol_base)
+                 .with_effects([afx.AudioFadeOut(OUTRO_FADE_OUT + 0.2)])
+    )
 
-    if punch_time is None:
-        # Flat volume
-        music = (
-            raw_music
-            .with_volume_scaled(MUSIC_VOL_BASE)
-            .with_effects([afx.AudioFadeOut(OUTRO_FADE_OUT + 0.2)])
+    # Swell layer: the same music, a little louder for ~3.5s from the punch
+    swell_dur = min(3.5, total_dur - punch_time) if punch_time is not None else 0
+    if (music.get("punch_swell", True) and punch_time is not None and swell_dur > 0.5
+            and eff_offset is not None and vol_punch > vol_base):
+        swell = (
+            AudioFileClip(track)
+            .subclipped(eff_offset + punch_time, eff_offset + punch_time + swell_dur)
+            .with_volume_scaled(vol_punch - vol_base)
+            .with_effects([afx.AudioFadeIn(0.4), afx.AudioFadeOut(2.0)])
+            .with_start(punch_time)
         )
-        audio_layers = [voice_faded, music]
-    else:
-        # Build volume array: base → swell at punch → back down → outro
-        sr          = 44100
-        n_samples   = int(total_dur * sr)
-        vol_array   = np.full(n_samples, MUSIC_VOL_BASE, dtype=np.float32)
+        audio_layers.append(swell)
 
-        swell_start = int(punch_time * sr)
-        swell_peak  = int((punch_time + 0.4) * sr)
-        swell_end   = int((punch_time + 3.0) * sr)
-
-        # Ramp up to peak
-        ramp_up_len = max(swell_peak - swell_start, 1)
-        vol_array[swell_start:swell_peak] = np.linspace(
-            MUSIC_VOL_BASE, MUSIC_VOL_PUNCH, ramp_up_len
-        )
-        # Ramp down from peak
-        ramp_dn_len = max(min(swell_end, n_samples) - swell_peak, 1)
-        vol_array[swell_peak:swell_peak + ramp_dn_len] = np.linspace(
-            MUSIC_VOL_PUNCH, MUSIC_VOL_OUTRO,
-            ramp_dn_len,
-        )
-        # Flat outro level after swell
-        if swell_end < n_samples:
-            vol_array[swell_end:] = MUSIC_VOL_OUTRO
-
-        def make_music_frame(t):
-            # Get the raw frame and scale by our volume envelope
-            raw_frame  = raw_music.get_frame(t)
-            sample_idx = min(int(t * sr), n_samples - 1)
-            return raw_frame * vol_array[sample_idx]
-
-        music = (
-            AudioFileClip(MUSIC_FILE)
-            .subclipped(0, total_dur)
-            .with_volume_scaled(MUSIC_VOL_BASE)
-            .with_effects([afx.AudioFadeOut(OUTRO_FADE_OUT + 0.2)])
-        )
-        # Note: full per-sample envelope requires AudioArrayClip for precision.
-        # Using scaled clip + manual swell approximation via MultiplyVolumeTo is
-        # not in moviepy public API. We implement the swell as a secondary clip
-        # layered over the base, which is the clean moviepy way to do it.
-
-        # Swell layer: short clip at punch time, fades in/out, louder volume
-        swell_clip_dur = min(3.5, total_dur - punch_time)
-        if swell_clip_dur > 0.5:
-            swell = (
-                AudioFileClip(MUSIC_FILE)
-                .subclipped(punch_time, punch_time + swell_clip_dur)
-                .with_volume_scaled(MUSIC_VOL_PUNCH - MUSIC_VOL_BASE)
-                .with_effects([afx.AudioFadeIn(0.4), afx.AudioFadeOut(2.0)])
-                .with_start(punch_time)
-            )
-            audio_layers = [voice_faded, music, swell]
-        else:
-            audio_layers = [voice_faded, music]
-
-    # Optional impact SFX
-    sfx_path = os.path.join(SFX_FOLDER, "impact.mp3")
-    if punch_time is not None and os.path.exists(sfx_path):
+    # Hit sound as the punch lands: the template's, else the legacy sfx/impact.mp3
+    hit = _project_path(sfx.get("punch_hit") or "") or os.path.join(SFX_FOLDER, "impact.mp3")
+    if punch_time is not None and os.path.exists(hit):
         try:
-            sfx = (
-                AudioFileClip(sfx_path)
-                .with_volume_scaled(0.6)
-                .with_start(punch_time)
+            audio_layers.append(
+                AudioFileClip(hit).with_volume_scaled(float(sfx.get("volume", 0.6))).with_start(punch_time)
             )
-            audio_layers.append(sfx)
-            log.info(f"[audio] Impact SFX added at t={punch_time:.1f}s")
+            log.info(f"[audio] Hit sound {os.path.basename(hit)} at t={punch_time:.1f}s")
         except Exception as e:
             log.warning(f"[audio] SFX load failed: {e}")
 
@@ -1161,47 +1173,130 @@ def build_audio(
 
 
 # ═══════════════════════════════════════════════════════════════════
+# SAVED STAGES
+# A job's voice audio + word timings and its background picks are kept in
+# output/_stages/job_<id>/ so a re-render with different looks or music
+# skips the slow voice step and keeps the same images.
+# ═══════════════════════════════════════════════════════════════════
+
+def _voice_key(sections, script: str, voice: str | None, vcfg: dict) -> str:
+    import hashlib
+    ref = resolve_voice_ref(voice, vcfg)
+    try:
+        st = os.stat(ref)
+        ref_id = f"{os.path.basename(ref)}:{st.st_size}:{int(st.st_mtime)}"
+    except OSError:
+        ref_id = ref or "builtin"
+    blob = json.dumps({"sections": sections, "script": None if sections else script,
+                       "ref": ref_id, "voice": vcfg}, sort_keys=True)
+    return hashlib.sha1(blob.encode()).hexdigest()
+
+
+def _load_json(path: str):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _save_json(path: str, data) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def _pick_images(folder: str, stage: str | None) -> tuple[str, str, bool]:
+    """Two background images: reused from the stage when the folder hasn't changed."""
+    saved = _load_json(os.path.join(stage, "visual.json")) if stage else None
+    if saved and saved.get("folder") == folder and all(
+            os.path.isfile(os.path.join(folder, saved.get(k, ""))) for k in ("img1", "img2")):
+        return os.path.join(folder, saved["img1"]), os.path.join(folder, saved["img2"]), True
+    images = [f for f in os.listdir(folder) if f.lower().endswith((".jpg", ".png", ".jpeg"))]
+    if not images:
+        raise FileNotFoundError(f"No images in background folder {folder!r}")
+    img1, img2 = random.choice(images), random.choice(images)
+    if stage:
+        _save_json(os.path.join(stage, "visual.json"), {"folder": folder, "img1": img1, "img2": img2})
+    return os.path.join(folder, img1), os.path.join(folder, img2), False
+
+
+# ═══════════════════════════════════════════════════════════════════
 # PUBLIC API
 # ═══════════════════════════════════════════════════════════════════
 
-def render_reel(reel_name: str, script: str, sections_json: str | None, voice: str | None = None) -> str:
+def render_reel(
+    reel_name: str,
+    script: str,
+    sections_json: str | None,
+    voice: str | None = None,
+    settings: dict | None = None,
+    stage: str | None = None,
+    meta: dict | None = None,
+) -> str:
     """
     Renders a single reel. Returns output .mp4 path.
     Raises on failure — caller handles retry / status update.
-    
+
     Args:
-        reel_name: Name of the reel
-        script: Full script text
-        sections_json: JSON string of sections dict (optional)
-        voice: Voice filename to use (optional, e.g., "voice_ref_cilian_murphy.wav")
+        reel_name:     name of the reel (also the output file name)
+        script:        full script text
+        sections_json: JSON string of the sections dict (optional)
+        voice:         voice file picked for this job (optional; beats the template's)
+        settings:      full template settings (reel_templates.resolve); None = defaults
+        stage:         folder for saved stages (voice, timings, images) to reuse
+        meta:          dict filled with what this render used
     """
+    if settings is None:
+        from .reel_templates import normalize
+        settings, _ = normalize({})
+    vcfg, cap, vis = settings["voice"], settings["captions"], settings["visuals"]
+    outro_cfg = settings["outro"]
+    meta = meta if meta is not None else {}
+
     os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+    if stage:
+        os.makedirs(stage, exist_ok=True)
     sections = json.loads(sections_json) if sections_json else None
 
     safe_name   = re.sub(r"[^\w]", "_", reel_name).lower()
     voice_mp3   = os.path.join(OUTPUT_FOLDER, f"_tmp_voice_{safe_name}.mp3")
     voice_wav   = os.path.join(OUTPUT_FOLDER, f"_tmp_voice_{safe_name}_align.wav")
     output_path = os.path.join(OUTPUT_FOLDER, f"{safe_name}.mp4")
+    lines       = [l.strip() for l in script.split("\n") if l.strip()]
 
     log.info(f"[render] ══ Starting: {reel_name} ══")
 
-    # ── 1. Voice ──────────────────────────────────────────
-    log.info("[render] Generating voice (Chatterbox, sectioned)...")
-    asyncio.run(generate_voice_sectioned(sections, script, voice_mp3, voice=voice))
+    # ── 1-2. Voice + forced alignment (reused from the stage when unchanged) ──
+    key        = _voice_key(sections, script, voice, vcfg)
+    stage_mp3  = os.path.join(stage, "voice.mp3") if stage else None
+    stage_info = _load_json(os.path.join(stage, "voice.json")) if stage else None
+    reused     = bool(stage_info and stage_info.get("key") == key and os.path.isfile(stage_mp3))
+
+    if reused:
+        log.info("[render] Reusing saved voice + timings (script and voice settings unchanged)")
+        voice_mp3 = stage_mp3
+        stamps = [WordStamp(*w) for w in stage_info.get("stamps", [])]
+    else:
+        log.info("[render] Generating voice (Chatterbox, sentence by sentence)...")
+        asyncio.run(generate_voice_sectioned(sections, script, voice_mp3, voice=voice, vcfg=vcfg))
+        subprocess.run(["ffmpeg", "-y", "-i", voice_mp3, voice_wav], check=True, capture_output=True)
+        stamps = get_word_timestamps(voice_wav, " ".join(lines))
+        try: os.remove(voice_wav)
+        except OSError: pass
+        if stage:
+            os.replace(voice_mp3, stage_mp3)
+            voice_mp3 = stage_mp3
+            _save_json(os.path.join(stage, "voice.json"),
+                       {"key": key, "stamps": [[s.word, s.start, s.end] for s in stamps]})
+
     voice_obj  = AudioFileClip(voice_mp3)
     voice_dur  = voice_obj.duration
-    total_dur  = voice_dur + SILENCE_BUFFER + OUTRO_HOLD
+    outro_on   = bool(outro_cfg.get("enabled", True))
+    outro_hold = float(outro_cfg.get("hold", OUTRO_HOLD)) if outro_on else 0.6
+    total_dur  = voice_dur + SILENCE_BUFFER + outro_hold
     log.info(f"[render] voice={voice_dur:.1f}s  total={total_dur:.1f}s")
-
-    # ── 2. Forced alignment ────────────────────────────────
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", voice_mp3, voice_wav],
-        check=True, capture_output=True,
-    )
-    lines  = [l.strip() for l in script.split("\n") if l.strip()]
-    stamps = get_word_timestamps(voice_wav, " ".join(lines))
-    try: os.remove(voice_wav)
-    except OSError: pass
 
     # ── 3. Timings + section boundary times ───────────────
     timings = None
@@ -1212,60 +1307,42 @@ def render_reel(reel_name: str, script: str, sections_json: str | None, voice: s
 
     section_times = _get_section_times(sections, lines, timings)
     punch_time    = section_times.get("punch")
-    shift_time    = section_times.get("shift")
+    shift_time    = section_times.get("shift") if vis.get("switch_bg_at_shift", True) else None
     log.info(f"[render] Section times: {section_times}")
 
     # ── 4. Background (dual image crossfade at shift) ──────
-    images = [
-        f for f in os.listdir(STOCK_FOLDER)
-        if f.lower().endswith((".jpg", ".png", ".jpeg"))
-    ]
-    if not images:
-        raise FileNotFoundError(f"No images in STOCK_FOLDER={STOCK_FOLDER!r}")
+    folder = _project_path(vis.get("stock_folder") or STOCK_FOLDER)
+    img1, img2, bg_reused = _pick_images(folder, stage)
+    log.info(f"[render] BG1={os.path.basename(img1)}  BG2={os.path.basename(img2)}"
+             f"{'  (reused)' if bg_reused else ''}")
+    bg_clips = build_background(img1, img2, total_dur, shift_time,
+                                zoom_speed=float(vis.get("zoom_speed", 0.008)),
+                                zoom_pulses=bool(vis.get("zoom_pulses", True)))
 
-    img1 = os.path.join(STOCK_FOLDER, random.choice(images))
-    img2 = os.path.join(STOCK_FOLDER, random.choice(images))
-    log.info(f"[render] BG1={os.path.basename(img1)}  BG2={os.path.basename(img2)}")
-    bg_clips = build_background(img1, img2, total_dur, shift_time)
-
-    # ── 5. Dynamic overlay (opacity arc per section) ───────
-    overlay_clips = build_dynamic_overlay(total_dur, section_times)
-
-    # ── 6. Vignette ────────────────────────────────────────
-    vignette_clips = build_vignette(total_dur)
+    # ── 5-6. Overlay arc + vignette ────────────────────────
+    overlay_clips  = build_dynamic_overlay(total_dur, section_times, vis)
+    vignette_clips = build_vignette(total_dur) if vis.get("vignette", True) else []
 
     # ── 7. Subtitles ───────────────────────────────────────
     log.info("[render] Building subtitles...")
-    subtitle_clips = build_subtitle_clips(
-        lines, voice_dur, sections, stamps, section_times
-    )
+    subtitle_clips = build_subtitle_clips(lines, voice_dur, sections, stamps, section_times, cap)
 
-    # ── 8. Progress bar ────────────────────────────────────
-    log.info("[render] Building progress bar...")
-    progress_bar = build_progress_bar(voice_dur, section_times)
+    # ── 8-10. Progress bar, watermark, outro ───────────────
+    under, over = [], []      # watermark sits under the captions, progress bar over them
+    if vis.get("watermark", True):
+        under.append(build_watermark(total_dur, vis.get("watermark_text") or PAGE_NAME.upper(),
+                                     float(vis.get("watermark_opacity", 0.28))))
+    if vis.get("progress_bar", True):
+        over.append(build_progress_bar(voice_dur, section_times, _rgb(vis.get("color_bar", ""), COLOR_BAR)))
+    outro_clips = build_outro_clips(voice_dur, total_dur, outro_cfg) if outro_on else []
 
-    # ── 9. Watermark ───────────────────────────────────────
-    watermark = build_watermark(total_dur)
-
-    # ── 10. Outro ──────────────────────────────────────────
-    log.info("[render] Building outro...")
-    outro_clips = build_outro_clips(voice_dur, total_dur)
-
-    # ── 11. Audio (music swell + optional SFX) ─────────────
+    # ── 11. Audio (music arc + optional hit) ───────────────
     log.info("[render] Building audio...")
-    final_audio = build_audio(voice_mp3, total_dur, voice_dur, punch_time)
+    final_audio = build_audio(voice_mp3, total_dur, voice_dur, punch_time,
+                              settings.get("music"), settings.get("sfx"))
 
     # ── 12. Compose ────────────────────────────────────────
-    all_clips = (
-        bg_clips
-        + overlay_clips
-        + vignette_clips
-        + [watermark]
-        + subtitle_clips
-        + [progress_bar]
-        + outro_clips
-    )
-
+    all_clips = bg_clips + overlay_clips + vignette_clips + under + subtitle_clips + over + outro_clips
     final = (
         CompositeVideoClip(all_clips, size=(VIDEO_W, VIDEO_H))
         .with_audio(final_audio)
@@ -1273,18 +1350,32 @@ def render_reel(reel_name: str, script: str, sections_json: str | None, voice: s
         .with_effects([vfx.FadeOut(OUTRO_FADE_OUT)])
     )
 
-    final.write_videofile(
-        output_path,
-        fps=30,
-        codec="libx264",
-        audio_codec="aac",
-        preset="fast",
-        threads=4,
-    )
+    # Write next to the old file and swap at the end, so a re-render never
+    # leaves a half-written video where the review feed can see it.
+    tmp_path = output_path[:-4] + ".rendering.mp4"
+    try:
+        final.write_videofile(tmp_path, fps=30, codec="libx264", audio_codec="aac",
+                              preset="fast", threads=4)
+    finally:
+        # Release the ffmpeg readers holding the voice / music / image files open
+        for clip in [final, final_audio, voice_obj, *getattr(final_audio, "clips", []), *all_clips]:
+            try: clip.close()
+            except Exception: pass
+    os.replace(tmp_path, output_path)
 
     # ── 13. Cleanup ────────────────────────────────────────
-    try: os.remove(voice_mp3)
-    except OSError: pass
+    if not stage:
+        try: os.remove(voice_mp3)
+        except OSError: pass
 
+    meta.update({
+        "voice_seconds": round(voice_dur, 2),
+        "total_seconds": round(total_dur, 2),
+        "voice_reused": reused,
+        "voice_sample": os.path.basename(resolve_voice_ref(voice, vcfg) or "") or "builtin",
+        "backgrounds": [os.path.basename(img1), os.path.basename(img2)],
+        "section_times": {k: round(v, 2) for k, v in section_times.items()},
+        "rendered_at": __import__("datetime").datetime.utcnow().isoformat(timespec="seconds"),
+    })
     log.info(f"[render] ✓ Done: {output_path}")
     return output_path

@@ -37,7 +37,7 @@ import requests
 
 from .models import Session, ReelJob, ReelDraft, JobStatus
 from . import notifier
-from .media import remove_media
+from .media import remove_media, remove_stages
 
 log = logging.getLogger("autopilot")
 
@@ -173,6 +173,7 @@ def expire_unreviewed(db) -> int:
         if not job.created_at or job.created_at > cutoff:
             continue
         remove_media(job.output_path)
+        remove_stages(job.id)
         log.info(f"[autopilot] expired unreviewed job #{job.id} '{job.reel_name}'")
         db.delete(job)
         removed += 1

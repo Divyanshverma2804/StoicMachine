@@ -120,8 +120,8 @@ function ReelSlide({ job, index, total, isActive, isNear, muted, onToggleMute })
       <div style={{ position: 'relative', height: '100%', maxWidth: '100%', aspectRatio: '9 / 16' }}>
         <video
           ref={video}
-          src={isNear ? jobVideoUrl(job.id) : undefined}
-          poster={jobThumbUrl(job.id)}
+          src={isNear ? jobVideoUrl(job.id, job.render_meta?.rendered_at) : undefined}
+          poster={jobThumbUrl(job.id, job.render_meta?.rendered_at)}
           muted={muted}
           loop
           playsInline

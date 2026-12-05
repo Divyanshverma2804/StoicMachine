@@ -35,12 +35,13 @@ export const pushTest = () => api.post('/push/test').then(r => r.data)
 export const fetchJobs = () =>
   api.get('/jobs').then(r => r.data)
 
-export const submitBatch = (contentMd, uploadTime, privacy, voice) => {
+export const submitBatch = (contentMd, uploadTime, privacy, voice, templateId) => {
   const fd = new FormData()
   fd.append('content_md', contentMd)
   if (uploadTime) fd.append('upload_time', uploadTime)
   if (privacy) fd.append('privacy', privacy)
   if (voice) fd.append('voice', voice)
+  if (templateId) fd.append('template_id', String(templateId))
   return api.post('/submit', fd).then(r => r.data)
 }
 
@@ -118,10 +119,28 @@ export const fetchAutopilot = () =>
 export const runAutopilot = () =>
   api.post('/autopilot/run').then(r => r.data)
 
-// Rendered mp4 for in-portal review (same-origin, uses the portal's basic auth)
-export const jobVideoUrl = (id) => `/jobs/${id}/video`
+// Rendered mp4 for in-portal review. `v` (the render time) busts the browser
+// cache after a re-render, so the new version plays instead of the old one.
+export const jobVideoUrl = (id, v) => `/jobs/${id}/video${v ? `?v=${encodeURIComponent(v)}` : ''}`
 
-export const jobThumbUrl = (id) => `/jobs/${id}/thumb`
+export const jobThumbUrl = (id, v) => `/jobs/${id}/thumb${v ? `?v=${encodeURIComponent(v)}` : ''}`
+
+// ── Templates (studio) ────────────────────────────────────
+export const fetchTemplates = () => api.get('/templates').then(r => r.data)
+export const fetchTemplateOptions = () => api.get('/templates/options').then(r => r.data)
+export const fetchTemplate = (id) => api.get(`/templates/${id}`).then(r => r.data)
+export const createTemplate = (body) => api.post('/templates', body).then(r => r.data)
+export const updateTemplate = (id, body) => api.put(`/templates/${id}`, body).then(r => r.data)
+export const deleteTemplate = (id) => api.delete(`/templates/${id}`).then(r => r.data)
+export const makeDefaultTemplate = (id) => api.post(`/templates/${id}/default`).then(r => r.data)
+export const templateAudioUrl = (path) => `/templates/audio?path=${encodeURIComponent(path)}`
+
+// body: { template_id?: number|null, fresh_voice?: bool, fresh_background?: bool }
+export const rerenderJob = (id, body) => api.post(`/jobs/${id}/rerender`, body).then(r => r.data)
+
+// FastAPI error text for toasts
+export const errorText = (e, fallback = 'something went wrong') =>
+  e?.response?.data?.detail || e?.message || fallback
 
 // mode: 'next_slot' | 'now' | 'at' (at = ISO string in UTC)
 export const approveJob = (id, mode, at = '', privacy = '') => {

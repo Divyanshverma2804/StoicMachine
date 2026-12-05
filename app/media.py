@@ -33,6 +33,27 @@ def thumbnail_for(video_path: str) -> str | None:
         return None
 
 
+def stage_dir(job_id: int) -> str:
+    """Per-job folder for saved render stages (voice audio, word timings, images)."""
+    return os.path.join(os.environ.get("OUTPUT_FOLDER", "output"), "_stages", f"job_{int(job_id)}")
+
+
+def remove_stages(job_id: int, files: tuple[str, ...] | None = None) -> None:
+    """Delete a job's saved stages: all of them, or only the named files."""
+    import shutil
+    d = stage_dir(job_id)
+    if not os.path.isdir(d):
+        return
+    if files is None:
+        shutil.rmtree(d, ignore_errors=True)
+        return
+    for name in files:
+        try:
+            os.remove(os.path.join(d, name))
+        except OSError:
+            pass
+
+
 def remove_media(video_path: str | None) -> int:
     """Delete a rendered video and its thumbnail. Returns bytes freed."""
     freed = 0

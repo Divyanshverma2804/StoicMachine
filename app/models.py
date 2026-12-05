@@ -4,7 +4,7 @@ models.py — SQLAlchemy models + DB init
 from datetime import datetime
 from sqlalchemy import (
     create_engine, Column, Integer, String,
-    Text, DateTime, Enum as SAEnum
+    Text, DateTime, Boolean, Enum as SAEnum
 )
 from sqlalchemy.orm import declarative_base, sessionmaker
 import enum, os, logging
@@ -46,6 +46,8 @@ class ReelJob(Base):
     privacy       = Column(String(16), nullable=True, default=None)  # None = use YT_PRIVACY env
     voice         = Column(String(128), nullable=True, default=None)  # voice filename e.g. voice_ref_cilian_murphy.wav
     source        = Column(String(16), nullable=True, default="manual")  # "manual" | "autopilot" (LLM-generated, needs review)
+    template_id   = Column(Integer, nullable=True, default=None)      # ReelTemplate.id; None = the default template
+    render_meta   = Column(Text, nullable=True)                       # JSON: what the last render used (template, images, timings)
 
     created_at    = Column(DateTime, default=datetime.utcnow)
     updated_at    = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -78,7 +80,41 @@ class ReelJob(Base):
             "voice":        self.voice or None,
             "source":       self.source or "manual",
             "needs_review": self.needs_review,
+            "template_id":  self.template_id,
+            "render_meta":  _json_or_none(self.render_meta),
             "created_at":   self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+def _json_or_none(raw):
+    import json
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
+
+
+class ReelTemplate(Base):
+    """A named set of render settings (voice, music, captions, visuals, outro).
+    settings_json holds only what differs from the defaults in reel_templates.py."""
+    __tablename__ = "reel_templates"
+
+    id            = Column(Integer, primary_key=True, autoincrement=True)
+    name          = Column(String(80), nullable=False, unique=True)
+    settings_json = Column(Text, nullable=False, default="{}")
+    notes         = Column(Text, nullable=True)
+    is_default    = Column(Boolean, nullable=False, default=False)
+    created_at    = Column(DateTime, default=datetime.utcnow)
+    updated_at    = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def as_dict(self):
+        return {
+            "id":         self.id,
+            "name":       self.name,
+            "overrides":  _json_or_none(self.settings_json) or {},
+            "notes":      self.notes or "",
+            "is_default": bool(self.is_default),
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
 
 
@@ -139,6 +175,8 @@ def init_db():
                 ("privacy",  "VARCHAR(16) DEFAULT NULL"),
                 ("voice",    "VARCHAR(128) DEFAULT NULL"),
                 ("source",   "VARCHAR(16) DEFAULT 'manual'"),
+                ("template_id", "INTEGER DEFAULT NULL"),
+                ("render_meta", "TEXT DEFAULT NULL"),
             ]:
                 col_name, col_spec = col_def
                 if col_name not in col_names:
