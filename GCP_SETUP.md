@@ -10,7 +10,7 @@ Follow it top to bottom for a fresh setup; every step is safe to repeat.
 | Disks | 10 GB boot disk + **100 GB data disk mounted at `/data`** |
 | Project folder | `/data/reelforge` (shortcut: `/opt/reelforge`) |
 | Docker storage | `/data/docker` and `/data/containerd` (never the boot disk) |
-| Phone access | Tailscale HTTPS (no open ports) |
+| Phone access | `https://<name>.duckdns.org` via Caddy (free certificate; port 8000 stays closed) |
 
 **You don't install Node, PM2, Python or ffmpeg on the VM.** Everything runs inside
 one Docker container (Python, ffmpeg, Chatterbox, the web portal). The portal's built
@@ -53,7 +53,7 @@ credit lasts the full 90 days. For about half the cost, use `e2-standard-2` (8 G
 | Machine configuration | **E2 → e2-standard-4** |
 | OS and storage → Boot disk | **Change** → Debian GNU/Linux 13 (or 12) or Ubuntu 24.04 LTS **x86/64**, **Balanced persistent disk, 10 GB** |
 | OS and storage → **Add new disk** | Name `reelforge-data`, **Blank disk**, **Balanced** (or Standard, which is cheaper), **100 GB**, Deletion rule: **Keep disk** |
-| Networking → Firewall | Nothing needed. Ticking HTTP/HTTPS does no harm (nothing listens on 80/443). |
+| Networking → Firewall | Tick **Allow HTTP traffic** and **Allow HTTPS traffic** (used by the HTTPS address in step 10) |
 
 Click **Create**.
 
@@ -207,36 +207,56 @@ the Chatterbox and aligner models (about 3 GB, once).
 To run `docker` without `sudo`, close the SSH window and open it again (your user was
 added to the `docker` group).
 
-## 10. HTTPS with Tailscale (needed for the phone app)
+## 10. HTTPS address (needed for the phone app)
 
-The phone app needs HTTPS. Tailscale gives the portal a private HTTPS address that only
-your devices can open, with no open ports and no domain.
+Phones only install the app and allow push notifications over **HTTPS**. You get a free
+address like `https://silenor.duckdns.org` that points at the VM. **Caddy** runs in front
+of the portal and gets a free Let's Encrypt certificate, which it renews automatically.
+No app is needed on the phone, and it opens from anywhere.
 
-1. Create a free account at https://tailscale.com.
-2. On the VM:
+### 10a. Give the VM a fixed IP
+
+**VPC network → IP addresses** → find the VM's external IP → **⋮ → Promote to static IP address**,
+name it `reelforge-ip`. The address then survives VM stops and restarts. An IP attached to a
+running VM costs the same whether it's static or not (about $3.60/month); a reserved IP that
+isn't attached to anything costs a little more, so release it when you delete the VM.
+
+### 10b. Free domain name (DuckDNS)
+
+1. Type **duckdns.org** in the address bar yourself and sign in (GitHub or Google).
+   Don't use search-result links; look-alike sites show ads and redirects.
+2. Under **domains**, add a name, e.g. `silenor` → `silenor.duckdns.org`.
+3. Set its **current ip** to the VM's static IP and click **update ip**.
+
+Prefer your own domain? Any domain works. Add an **A record** pointing at the VM's IP
+and use that name in 10c.
+
+### 10c. Firewall
+
+The VM must allow ports 80 and 443: **Compute Engine → VM instances → reelforge → Edit →
+Firewalls → tick Allow HTTP traffic and Allow HTTPS traffic → Save** (skip if you did it in step 3).
+Port 80 is only used by Let's Encrypt to issue the certificate and to redirect to HTTPS.
+
+### 10d. Turn on HTTPS
 
 ```bash
-curl -fsSL https://tailscale.com/install.sh | sh
-sudo tailscale up --hostname reelforge
+sudo bash /opt/reelforge/setup-https.sh silenor.duckdns.org
 ```
 
-Open the link it prints and log in.
+The script checks that the domain points at this VM, installs Caddy, sets
+`PORTAL_PUBLIC_URL` in `.env`, restarts the app and waits until the certificate works.
+It ends with **Portal is live: https://silenor.duckdns.org**.
 
-```bash
-sudo tailscale serve --bg 8000
-tailscale serve status
-```
+The portal port (8000) stays closed to the internet; only Caddy talks to it. The login page
+is public, protected by the long random password and a limit of 10 login attempts per
+minute per address. Everything else needs you to be logged in.
 
-`status` shows your address, e.g. `https://reelforge.tail1234.ts.net`. If `serve` says
-HTTPS isn't enabled, turn on **MagicDNS** and **HTTPS Certificates** in the Tailscale
-admin console (DNS page) and run it again.
+**Tailscale instead (private, nothing public):** `curl -fsSL https://tailscale.com/install.sh | sh`,
+`sudo tailscale up --hostname reelforge`, `sudo tailscale serve --bg 8000`, then put the
+`https://reelforge.<tailnet>.ts.net` address in `PORTAL_PUBLIC_URL`. The phone needs the
+Tailscale app connected to open the portal.
 
-3. Install the **Tailscale** app on your phone and log in with the same account.
-
-Push notifications come through Google or Apple, not Tailscale, so they arrive even with
-the phone's Tailscale off. Opening the app needs Tailscale connected.
-
-Desktop without Tailscale: `gcloud compute ssh reelforge --zone <zone> -- -N -L 8000:localhost:8000`,
+Desktop without HTTPS: `gcloud compute ssh reelforge --zone <zone> -- -N -L 8000:localhost:8000`,
 then open http://localhost:8000. That's fine on a PC, but a phone can't install the app this way.
 
 ## 11. Finish `.env`
@@ -245,10 +265,9 @@ then open http://localhost:8000. That's fine on a PC, but a phone can't install 
 nano /opt/reelforge/.env
 ```
 
-Set these (`Ctrl+O`, `Enter` to save, `Ctrl+X` to exit):
+`PORTAL_PUBLIC_URL` was already set by step 10. Set these too (`Ctrl+O`, `Enter` to save, `Ctrl+X` to exit):
 
 ```
-PORTAL_PUBLIC_URL=https://reelforge.tail1234.ts.net   # your address from step 10
 VAPID_SUBJECT=mailto:<your email>                     # Apple rejects pushes without a real one
 GROQ_API_KEY=gsk_...                                  # free key: https://console.groq.com/keys
 YT_PRIVACY=public
@@ -264,7 +283,7 @@ cd /opt/reelforge && docker compose up -d
 
 ## 12. Phone app and notifications
 
-1. Open your Tailscale address on the phone and sign in: user `admin`, password from `.env`.
+1. Open your `https://<name>.duckdns.org` address on the phone and sign in: user `admin`, password from `.env`.
    The device stays signed in for 90 days.
 2. Install it:
    - **Android (Chrome):** menu ⋮ → **Install app**.
@@ -316,8 +335,8 @@ New account, new project or new machine:
    step 6 skip `git clone` (the code is already on the disk) and just run `setup-vm.sh`.
 3. With a backup instead, upload the `.tgz` and unpack it:
    `tar xzf ~/reelforge-backup-*.tgz -C /opt/reelforge`.
-4. Step 9 to start it, step 10 for Tailscale (use a new `--hostname` or remove the old
-   machine in the Tailscale admin), and update `PORTAL_PUBLIC_URL` if the address changed.
+4. Step 9 to start it, then step 10: give the new VM a static IP, update the IP on
+   duckdns.org, and run `setup-https.sh` again.
 5. On the phone, **disable and re-enable notifications** if the push keys
    (`data/vapid_private.pem`) changed.
 
@@ -333,5 +352,7 @@ New account, new project or new machine:
 | `quotaExceeded` | About 6 uploads/day on the default YouTube quota. Spread upload times out. |
 | Uploads always private | The API project hasn't passed YouTube's audit. Publish in YouTube Studio, or request the [API audit](https://support.google.com/youtube/contact/yt_api_form). |
 | Job stuck in `rendering` | The watchdog resets it after `RENDER_TIMEOUT_MINUTES` (60). Check the logs for an out-of-memory kill and lower `MEM_LIMIT` or use a bigger machine. |
-| "enable on this device" greyed out | Not on HTTPS (use the Tailscale address), iPhone not opened from the home-screen icon, or notifications blocked in phone settings. |
+| "enable on this device" greyed out | Not on HTTPS (use the duckdns.org address), iPhone not opened from the home-screen icon, or notifications blocked in phone settings. |
+| `setup-https.sh` says the domain points elsewhere | Update the IP on duckdns.org to the VM's external IP, wait a minute, re-run. |
+| HTTPS page doesn't load | Ports 80/443 allowed (step 10c)? Logs: `sudo journalctl -u caddy -n 50 --no-pager` |
 | Trial credit about to run out | Back up (Day-to-day table), then move per [Moving to a new VM](#moving-to-a-new-vm), or to Oracle Always Free with [ORACLE_SETUP.md](ORACLE_SETUP.md). |
