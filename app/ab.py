@@ -49,6 +49,7 @@ def copy_from(original: ReelJob, **changes) -> ReelJob:
         batch_id=original.batch_id, reel_name=original.reel_name, script=original.script,
         sections_json=original.sections_json, category=original.category, privacy=original.privacy,
         voice=original.voice, source=original.source, template_id=original.template_id,
+        series_id=original.series_id,
         status=JobStatus.pending, upload_time=None,
     )
     fields.update(changes)

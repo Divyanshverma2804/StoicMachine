@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Toaster } from 'react-hot-toast'
-import { Clapperboard, ListVideo, Plus, Settings, ChevronLeft } from 'lucide-react'
+import { Clapperboard, ListVideo, Plus, Menu, ChevronLeft, TrendingUp } from 'lucide-react'
 import Header from './components/layout/Header'
 import QueueTab from './components/jobs/QueueTab'
 import JobsList from './components/jobs/JobsList'
@@ -142,9 +142,10 @@ const MOBILE_TABS = [
   { id: 'review',   label: 'Review',   Icon: Clapperboard },
   { id: 'queue',    label: 'Queue',    Icon: ListVideo },
   { id: 'new',      label: 'New',      Icon: Plus },
-  { id: 'settings', label: 'Settings', Icon: Settings },
+  { id: 'channel',  label: 'Channel',  Icon: TrendingUp },
+  { id: 'settings', label: 'More',     Icon: Menu },
 ]
-const SUB_VIEWS = { calendar: 'Calendar', diary: 'Diary', analytics: 'Analytics', templates: 'Templates', channel: 'Channel' }
+const SUB_VIEWS = { calendar: 'Calendar', diary: 'Diary', analytics: 'Analytics', templates: 'Templates' }
 
 function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
   const sub = SUB_VIEWS[tab]
@@ -170,7 +171,7 @@ function MobileShell({ tab, setTab, reviewCount, onOpenInQueue }) {
 
       <main style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         {tab === 'review' && <ReviewFeed />}
-        {tab === 'queue' && <JobsList />}
+        {tab === 'queue' && <JobsList compact />}
         {tab === 'new' && <div style={{ flex: 1, overflowY: 'auto' }}><SubmitForm /></div>}
         {tab === 'settings' && <SettingsView onOpen={setTab} />}
         {tab === 'calendar' && <CalendarTab />}

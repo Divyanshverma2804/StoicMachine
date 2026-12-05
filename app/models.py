@@ -43,6 +43,8 @@ class ReelJob(Base):
 
     category      = Column(String(64), nullable=True, default="uncategorized")
     views         = Column(Integer, nullable=True, default=0)
+    series_id     = Column(Integer, nullable=True, default=None)      # Series.id (recurring format)
+    series_no     = Column(Integer, nullable=True, default=None)      # number inside the series, set at render
     likes         = Column(Integer, nullable=True, default=None)
     comments      = Column(Integer, nullable=True, default=None)
     privacy       = Column(String(16), nullable=True, default=None)  # None = use YT_PRIVACY env
@@ -80,6 +82,8 @@ class ReelJob(Base):
             "retry_count":  self.retry_count,
             "category":     self.category or "uncategorized",
             "views":        self.views or 0,
+            "series_id":    self.series_id,
+            "series_no":    self.series_no,
             "likes":        self.likes,
             "comments":     self.comments,
             "privacy":      self.privacy or None,
@@ -123,6 +127,28 @@ class ReelTemplate(Base):
             "notes":      self.notes or "",
             "is_default": bool(self.is_default),
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class Series(Base):
+    """A recurring format, e.g. "The Silenor Code": numbered reels viewers come back for."""
+    __tablename__ = "series"
+
+    id           = Column(Integer, primary_key=True, autoincrement=True)
+    name         = Column(String(80), nullable=False, unique=True)
+    about        = Column(Text, nullable=True)                 # what each reel in it is (for autopilot)
+    title_format = Column(String(120), nullable=False, default="{series} No. {n}: {hook}")
+    label        = Column(String(60), nullable=True)           # on-screen tag; empty = no label
+    start_at     = Column(Integer, nullable=False, default=1)  # first number (continue an older series)
+    autopilot    = Column(Boolean, nullable=False, default=True)
+    active       = Column(Boolean, nullable=False, default=True)
+    created_at   = Column(DateTime, default=datetime.utcnow)
+
+    def as_dict(self):
+        return {
+            "id": self.id, "name": self.name, "about": self.about or "",
+            "title_format": self.title_format, "label": self.label or "",
+            "start_at": self.start_at, "autopilot": bool(self.autopilot), "active": bool(self.active),
         }
 
 
@@ -197,6 +223,8 @@ def init_db():
                 ("ab_group", "VARCHAR(16) DEFAULT NULL"),
                 ("variant", "VARCHAR(1) DEFAULT NULL"),
                 ("likes", "INTEGER DEFAULT NULL"),
+                ("series_id", "INTEGER DEFAULT NULL"),
+                ("series_no", "INTEGER DEFAULT NULL"),
                 ("comments", "INTEGER DEFAULT NULL"),
             ]:
                 col_name, col_spec = col_def

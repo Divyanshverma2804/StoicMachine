@@ -17,7 +17,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .auth import require_auth
-from .models import Session, AppSetting, ReelJob
+from .models import Session, AppSetting, ReelJob, Series
 
 log = logging.getLogger("channel")
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -95,11 +95,14 @@ def _hook_line(sections_json: str | None, script: str) -> str:
 
 
 def build(reel_name: str, script: str, sections_json: str | None, topic_tags: list[str],
-          settings: dict | None = None, limit: int = 100) -> tuple[str, str]:
+          settings: dict | None = None, limit: int = 100, series: dict | None = None) -> tuple[str, str]:
     s = settings or normalize({})
     name = reel_name.replace("_", " ").strip().title()
     base = _hook_line(sections_json, script) if s["title_source"] == "hook" else name
     base = base or name
+    if series:
+        from .series import format_title
+        base = format_title(series.get("title_format"), series["name"], series.get("n"), base)
 
     all_tags = []
     for t in s["brand_hashtags"] + topic_tags + s["extra_hashtags"]:
@@ -169,16 +172,20 @@ async def preview(request: Request):
     data = await _body(request)
     s = normalize(data["settings"]) if isinstance(data.get("settings"), dict) else get()
     db = Session()
+    from . import series as series_mod
     try:
         q = db.query(ReelJob)
         job = (q.filter(ReelJob.id == int(data["job_id"])).first() if data.get("job_id")
                else q.order_by(ReelJob.id.desc()).first())
+        si = series_mod.info(db, job) if job else None
+        if si and not si["n"]:
+            si["n"] = db.query(Series).filter(Series.id == job.series_id).first().start_at
     finally:
         db.close()
     if not job:
         raise HTTPException(404, "Queue a reel first to see a preview.")
     title, desc = build(job.reel_name, job.script, job.sections_json,
-                        extract_tags_from_script(job.script), s)
+                        extract_tags_from_script(job.script), s, series=si)
     return {"job_id": job.id, "reel_name": job.reel_name, "title": title, "description": desc}
 
 

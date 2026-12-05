@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Play, Square, RotateCcw, Star, Copy, Plus, Trash2, ChevronDown, ChevronRight } from 'lucide-react'
 import { useTemplates, useTemplateOptions, useTemplate, useTemplateStats } from '../../hooks/useTemplates'
+import { useIsMobile } from '../../hooks/useIsMobile'
 import {
   createTemplate, updateTemplate, deleteTemplate, makeDefaultTemplate, templateAudioUrl, errorText,
   fetchStarters, loadStarters,
@@ -24,10 +25,8 @@ const GROUPS = [
       { p: 'voice.pause_section_scale', t: 'num', step: 0.05, label: 'section pauses × (multiplier)' },
       ...['conflict', 'shift', 'punch', 'engage'].map(s => (
         { p: `voice.pause_before.${s}`, t: 'num', step: 0.05, label: `pause before ${s} (s)` })),
-      ...[...SECTIONS, 'default'].flatMap(s => [
-        { p: `voice.sections.${s}.exaggeration`, t: 'num', step: 0.05, label: `${s} · exaggeration` },
-        { p: `voice.sections.${s}.cfg_weight`, t: 'num', step: 0.05, label: `${s} · cfg weight` },
-      ]),
+      { p: 'voice.sections', t: 'sections', label: 'delivery per section',
+        help: 'default is used for scripts without sections.' },
     ],
   },
   {
@@ -90,6 +89,8 @@ const GROUPS = [
       { p: 'visuals.watermark', t: 'bool', label: 'watermark' },
       { p: 'visuals.watermark_text', t: 'text', label: 'watermark text' },
       { p: 'visuals.watermark_opacity', t: 'num', step: 0.01, label: 'watermark opacity' },
+      { p: 'visuals.series_label', t: 'bool', label: 'series tag at the top',
+        help: 'e.g. THE SILENOR CODE · No. 12, on reels that belong to a series.' },
     ],
   },
   {
@@ -195,7 +196,8 @@ function Editor({ id, opts, jobs, onChanged, onDuplicate, onDeleted }) {
   const [notes, setNotes] = useState('')
   const [warnings, setWarnings] = useState([])
   const [saving, setSaving] = useState(false)
-  const [open, setOpen] = useState({ voice: true })
+  const isMobile = useIsMobile()
+  const [open, setOpen] = useState(() => (isMobile ? {} : { voice: true }))
   const [showJson, setShowJson] = useState(false)
 
   useEffect(() => {
@@ -385,6 +387,28 @@ function Field({ f, value, opts, changed, onChange, onReset }) {
     )
   } else if (f.t === 'words') {
     control = <WordsInput value={value || []} onChange={onChange} />
+  } else if (f.t === 'sections') {
+    const cell = { ...input, width: '100%', padding: '6px 4px', textAlign: 'center' }
+    const [lo1, hi1] = opts.ranges.exaggeration || [0, 2]
+    const [lo2, hi2] = opts.ranges.cfg_weight || [0, 1]
+    control = (
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(70px, 1fr) 1fr 1fr', gap: 6, width: '100%', alignItems: 'center' }}>
+        <span />
+        <span style={{ fontSize: 10, color: 'var(--text-2)', textAlign: 'center' }}>energy (exaggeration)</span>
+        <span style={{ fontSize: 10, color: 'var(--text-2)', textAlign: 'center' }}>pace (cfg weight)</span>
+        {[...SECTIONS, 'default'].map(s => (
+          <React.Fragment key={s}>
+            <span style={{ fontSize: 12, color: 'var(--text-1)' }}>{s}</span>
+            <input type='number' inputMode='decimal' step={0.05} min={lo1} max={hi1} value={value?.[s]?.exaggeration ?? ''}
+                   onChange={e => e.target.value !== '' && onChange({ ...value, [s]: { ...value[s], exaggeration: Number(e.target.value) } })}
+                   style={cell} />
+            <input type='number' inputMode='decimal' step={0.05} min={lo2} max={hi2} value={value?.[s]?.cfg_weight ?? ''}
+                   onChange={e => e.target.value !== '' && onChange({ ...value, [s]: { ...value[s], cfg_weight: Number(e.target.value) } })}
+                   style={cell} />
+          </React.Fragment>
+        ))}
+      </div>
+    )
   } else {
     control = (
       <input value={value ?? ''} onChange={e => onChange(e.target.value)} maxLength={120}
@@ -392,7 +416,7 @@ function Field({ f, value, opts, changed, onChange, onReset }) {
     )
   }
 
-  const wide = f.t === 'words'
+  const wide = f.t === 'words' || f.t === 'sections'
   return (
     <div style={{ padding: '7px 0', borderTop: '1px solid var(--line-0)' }}>
       <div style={{

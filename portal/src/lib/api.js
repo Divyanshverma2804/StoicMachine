@@ -35,7 +35,7 @@ export const pushTest = () => api.post('/push/test').then(r => r.data)
 export const fetchJobs = () =>
   api.get('/jobs').then(r => r.data)
 
-export const submitBatch = (contentMd, uploadTime, privacy, voice, templateId, templateBId) => {
+export const submitBatch = (contentMd, uploadTime, privacy, voice, templateId, templateBId, series) => {
   const fd = new FormData()
   fd.append('content_md', contentMd)
   if (uploadTime) fd.append('upload_time', uploadTime)
@@ -44,6 +44,7 @@ export const submitBatch = (contentMd, uploadTime, privacy, voice, templateId, t
   if (templateId) fd.append('template_id', String(templateId))
   // version B: a template id, or 'default'
   if (templateBId) fd.append('template_b_id', String(templateBId))
+  if (series) fd.append('series', series)
   return api.post('/submit', fd).then(r => r.data)
 }
 
@@ -167,3 +168,9 @@ export const approveJob = (id, mode, at = '', privacy = '') => {
   if (privacy) fd.append('privacy', privacy)
   return api.post(`/jobs/${id}/approve`, fd).then(r => r.data)
 }
+
+// ── Series ────────────────────────────────────────────────
+export const fetchSeries = () => api.get('/series').then(r => r.data)
+export const createSeries = (body) => api.post('/series', body).then(r => r.data)
+export const updateSeries = (id, body) => api.put(`/series/${id}`, body).then(r => r.data)
+export const deleteSeries = (id) => api.delete(`/series/${id}`).then(r => r.data)

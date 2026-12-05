@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Bell, BellOff, Smartphone, PenLine, LogOut, CalendarDays, BookOpen, BarChart3, Download, SlidersHorizontal, Youtube } from 'lucide-react'
+import { Bell, BellOff, Smartphone, PenLine, LogOut, CalendarDays, BookOpen, BarChart3, Download, SlidersHorizontal } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useAutopilot, useRunAutopilot } from '../../hooks/useJobs'
 import { logout, pushTest } from '../../lib/api'
@@ -12,18 +12,17 @@ export default function SettingsView({ onOpen }) {
         maxWidth: 560, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14,
         padding: '16px 16px calc(24px + env(safe-area-inset-bottom))',
       }}>
-        <NotificationsCard />
-        <InstallCard />
-        <AutopilotCard />
         {onOpen && (
-          <Card title='More'>
+          <Card title='Studio'>
+            <Row icon={<SlidersHorizontal size={18} />} label='Templates' onClick={() => onOpen('templates')} />
+            <Row icon={<BarChart3 size={18} />} label='Analytics' onClick={() => onOpen('analytics')} />
             <Row icon={<CalendarDays size={18} />} label='Calendar' onClick={() => onOpen('calendar')} />
             <Row icon={<BookOpen size={18} />} label='Diary' onClick={() => onOpen('diary')} />
-            <Row icon={<BarChart3 size={18} />} label='Analytics' onClick={() => onOpen('analytics')} />
-            <Row icon={<SlidersHorizontal size={18} />} label='Templates' onClick={() => onOpen('templates')} />
-            <Row icon={<Youtube size={18} />} label='Channel' onClick={() => onOpen('channel')} />
           </Card>
         )}
+        <AutopilotCard />
+        <NotificationsCard />
+        <InstallCard />
         <Card title='Account'>
           <Row icon={<LogOut size={18} />} label='Log out of this device' danger onClick={async () => {
             if (!confirm('log out?')) return

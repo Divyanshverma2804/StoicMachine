@@ -116,6 +116,7 @@ def build_yt_title_and_description(
     extra_description: str = "",
     sections_json: str | None = None,
     settings: dict | None = None,
+    series: dict | None = None,
 ) -> tuple[str, str]:
     """
     YouTube title (<=100 chars) and description, shaped by the channel settings
@@ -127,7 +128,7 @@ def build_yt_title_and_description(
     from . import channel
     s = settings or channel.get()
     title, description = channel.build(reel_name, script, sections_json,
-                                       extract_tags_from_script(script), s, YT_TITLE_LIMIT)
+                                       extract_tags_from_script(script), s, YT_TITLE_LIMIT, series=series)
     log.info(f"[uploader] title ({len(title)} chars): {title!r}")
     return title, description
 

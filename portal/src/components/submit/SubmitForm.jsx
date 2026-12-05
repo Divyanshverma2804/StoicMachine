@@ -3,6 +3,7 @@ import DateTimePicker from '../ui/DateTimePicker'
 import Btn from '../ui/Btn'
 import VoiceSelector from '../ui/VoiceSelector'
 import TemplateSelect from '../ui/TemplateSelect'
+import { useSeries } from '../../hooks/useTemplates'
 import { useSubmitBatch } from '../../hooks/useJobs'
 
 const PRIVACY_OPTS = [
@@ -18,6 +19,8 @@ export default function SubmitForm() {
   const [voice, setVoice] = useState('')
   const [templateId, setTemplateId] = useState(() => Number(localStorage.getItem('rf_template')) || '')
   const [abOn, setAbOn] = useState(false)
+  const [series, setSeries] = useState('')
+  const { data: seriesData } = useSeries()
   const [templateB, setTemplateB] = useState('')
   const mutation = useSubmitBatch()
 
@@ -46,6 +49,7 @@ export default function SubmitForm() {
         voice,
         templateId,
         templateBId: abOn ? (templateB || 'default') : '',
+        series,
       })
       setContent('')
       sessionStorage.removeItem('rf_content')
@@ -156,6 +160,25 @@ export default function SubmitForm() {
             </div>
           )}
         </div>
+
+        {/* Series */}
+        {seriesData?.series?.some(s => s.active) && (
+          <div>
+            <div style={{ fontSize: 10, color: 'var(--text-2)', letterSpacing: '0.06em', marginBottom: 7 }}>
+              SERIES — numbered title + tag on the video (or a # Series: line)
+            </div>
+            <select value={series} onChange={e => setSeries(e.target.value)} style={{
+              width: '100%', maxWidth: 360, background: 'var(--bg-0)', color: 'var(--text-0)',
+              border: '1px solid var(--line-1)', borderRadius: 3, padding: '7px 8px',
+              fontFamily: 'var(--font-mono)', fontSize: 12,
+            }}>
+              <option value=''>no series</option>
+              {seriesData.series.filter(s => s.active).map(s => (
+                <option key={s.id} value={s.name}>{s.name} · next No. {s.next_no}</option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Voice selector */}
         <div>

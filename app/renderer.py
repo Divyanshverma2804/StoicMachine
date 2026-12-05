@@ -649,6 +649,20 @@ def build_watermark(total_dur: float, text: str | None = None, opacity: float = 
     )
 
 
+def build_series_label(total_dur: float, text: str, cap: dict | None = None) -> TextClip:
+    """Series tag under the watermark, in the template's power-word colour."""
+    cap = cap or {}
+    clip = make_text_clip(
+        text,
+        font=cap.get("font") or FONT_PATH,
+        font_size=34,
+        color=_rgb(cap.get("color_power", ""), (255, 225, 0)),
+        method="label",
+        size=(TEXT_WIDTH, None),
+    )
+    return clip.with_opacity(0.9).with_position(("center", 100)).with_duration(total_dur)
+
+
 # ═══════════════════════════════════════════════════════════════════
 # DYNAMIC OVERLAY
 # Opacity arc: hook dark → shift lighter → punch darkest
@@ -1235,6 +1249,7 @@ def render_reel(
     stage: str | None = None,
     meta: dict | None = None,
     file_name: str | None = None,
+    label: str | None = None,
 ) -> str:
     """
     Renders a single reel. Returns output .mp4 path.
@@ -1249,6 +1264,7 @@ def render_reel(
         stage:         folder for saved stages (voice, timings, images) to reuse
         meta:          dict filled with what this render used
         file_name:     output file name without .mp4 (default: reel_name)
+        label:         series tag shown at the top, e.g. "THE SILENOR CODE · No. 12"
     """
     if settings is None:
         from .reel_templates import normalize
@@ -1334,6 +1350,8 @@ def render_reel(
     if vis.get("watermark", True):
         under.append(build_watermark(total_dur, vis.get("watermark_text") or PAGE_NAME.upper(),
                                      float(vis.get("watermark_opacity", 0.28))))
+    if label and vis.get("series_label", True):
+        under.append(build_series_label(total_dur, label, cap))
     if vis.get("progress_bar", True):
         over.append(build_progress_bar(voice_dur, section_times, _rgb(vis.get("color_bar", ""), COLOR_BAR)))
     outro_clips = build_outro_clips(voice_dur, total_dur, outro_cfg) if outro_on else []

@@ -71,8 +71,8 @@ Rule of thumb: judge a template or topic on **median** views over **5+ uploads**
 | 2 | **Channel settings**: title from the hook, brand hashtags, description text, CTA line, how many hashtags in the title | Control over how every upload presents the brand, without editing `.env` | Built |
 | 3 | **Channel pulse**: subscribers, total views, last 50 uploads ranked with likes and comments | Learn from what resonated in March; see growth | Built |
 | 4 | Likes + comments stored per reel; likes per 1k views per template | Resonance, not only reach | Built |
-| 5 | **Series field + numbering** ("The Silenor Code #12") in titles and on screen | Recognition and binge-watching | Next |
-| 6 | **Autopilot writes to the pillars and series**, learns from the top performers in Channel pulse | Better scripts with less effort | Next |
+| 5 | **Series field + numbering** ("The Silenor Code #12") in titles and on screen | Recognition and binge-watching | Built |
+| 6 | **Autopilot writes to the pillars and series**, learns from the top performers in Channel pulse | Better scripts with less effort | Built |
 | 7 | **Compilation builder**: stitch 10–15 approved Shorts into an 8–10 min long-form video with chapters | Clickable links, watch time, a second format from the same work | Later |
 | 8 | **Library** (uploads for voices, music, sfx, backgrounds) | More sounds and looks | After HTTPS |
 | 9 | **Cues** (`[[music:drop]]` markers) | Precise moments | Later |

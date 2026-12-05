@@ -35,7 +35,7 @@ from datetime import datetime, timezone, timedelta
 
 import requests
 
-from .models import Session, ReelJob, ReelDraft, JobStatus
+from .models import Session, ReelJob, ReelDraft, JobStatus, Series
 from . import notifier
 from .media import remove_media, remove_stages
 
@@ -206,12 +206,45 @@ def _build_context(db) -> dict:
             cat_views.setdefault(cat, []).append(j.views or 0)
     cat_avg = {c: sum(v) / len(v) for c, v in cat_views.items() if v}
 
+    # Resonance: likes per 1,000 views, among reels with enough views to judge
+    judged = [j for j in done if (j.views or 0) >= 300 and j.likes is not None]
+    loved = sorted(judged, key=lambda j: j.likes / j.views, reverse=True)[:3]
+    old_enough = [j for j in done if j.created_at and (_utcnow() - j.created_at).days >= 3]
+    weak = sorted(old_enough, key=lambda j: j.views or 0)[:3] if len(old_enough) >= 8 else []
+
     return {
         "recent": [(j.reel_name, _hook_of(j)) for j in recent],
         "top":    [(j.reel_name, j.category or "", j.views or 0, _hook_of(j)) for j in top],
+        "loved":  [(j.reel_name, round(1000 * j.likes / j.views, 1), _hook_of(j)) for j in loved],
+        "weak":   [(j.reel_name, j.views or 0, _hook_of(j)) for j in weak],
+        "channel_hits": _channel_hits(),
+        "series": _series_for_autopilot(db),
         "cat_avg": cat_avg,
         "existing_names": {n for (n,) in db.query(ReelJob.reel_name).all()},
     }
+
+
+def _channel_hits(n: int = 5) -> list[tuple[str, int]]:
+    """Top titles from Channel pulse (includes videos made before ReelForge), if it was loaded."""
+    try:
+        from . import channel
+        data = channel._cache.get("data")
+        if not data:
+            return []
+        vids = sorted(data.get("videos", []), key=lambda v: v.get("views", 0), reverse=True)[:n]
+        return [(v["title"], v["views"]) for v in vids]
+    except Exception:
+        return []
+
+
+def _series_for_autopilot(db) -> list[dict]:
+    """Active series autopilot may write for, least-filled first."""
+    from sqlalchemy import func
+    rows = db.query(Series).filter(Series.active == True, Series.autopilot == True).all()  # noqa: E712
+    counts = dict(db.query(ReelJob.series_id, func.count(ReelJob.id))
+                  .filter(ReelJob.series_id != None).group_by(ReelJob.series_id).all())  # noqa: E711
+    rows.sort(key=lambda s: counts.get(s.id, 0))
+    return [{"id": s.id, "name": s.name, "about": s.about or ""} for s in rows]
 
 
 def _pick_categories(n: int, cat_avg: dict[str, float]) -> list[str]:
@@ -296,9 +329,15 @@ How lines must sound (the narrator is a text-to-speech voice):
   out loud, rewrite it.
 - Second person ("you"), calm authority. No hype words, no cliches like "in today's world".
 
-What works on this channel: silent power and respect, discipline over excuses and
-motivation, the hidden work nobody sees, boundaries and outgrowing people, and focus:
-phones, attention, mornings, notifications.
+{PAGE_NAME} is an identity viewers join, not just a channel. Write to its five pillars:
+- Silence: speak less, move more, let results talk.
+- Discipline: systems and standards over motivation and moods.
+- Self-respect: boundaries, keeping your word, outgrowing people kindly.
+- Focus: attention is the currency; phones, mornings, notifications, deep work.
+- Quiet ambition: the hidden work nobody sees, patience, compounding.
+Viewers are mostly in the US, UK, Canada and Australia, 18-34, overstimulated and
+ambitious but inconsistent. Give them what they need but rarely name: a quiet system
+for staying consistent and protecting their attention. Use plain international English.
 
 Rules:
 - Never invent quotes. You may reference Marcus Aurelius, Seneca or Epictetus only by
@@ -307,6 +346,8 @@ Rules:
   tactics, no medical, legal or financial advice.
 - Each reel must have a NEW idea: do not reuse the topics or hooks listed as already used.
 - reel_name: unique snake_case, 2-3 words, describing the idea.
+- When the request asks for a reel in a series, add "series": "<exact series name>" to
+  that reel and follow the series brief.
 
 Reply with JSON only, shaped exactly like these two example reels:
 {{"reels": {json.dumps(_EXAMPLES)}}}"""
@@ -315,10 +356,25 @@ Reply with JSON only, shaped exactly like these two example reels:
 def _user_prompt(n: int, categories: list[str], ctx: dict) -> str:
     parts = [f"Write {n} new reel{'s' if n > 1 else ''}. Use these categories, in order: "
              + ", ".join(categories) + "."]
+    series = (ctx.get("series") or [])[:1]
+    if series:
+        s = series[0]
+        parts.append(f'Reel 1 belongs to the series "{s["name"]}" (set "series": "{s["name"]}").'
+                     f" Series brief: {s['about'] or 'a recurring ' + PAGE_NAME + ' format'}")
     if ctx["top"]:
         parts.append("Our best performing reels (match their energy and style, NOT their topics):\n"
                      + "\n".join(f"- {name} [{cat}] {views} views: {hook}"
                                  for name, cat, views, hook in ctx["top"]))
+    if ctx.get("loved"):
+        parts.append("Reels viewers loved most (highest likes per 1,000 views). Learn what made "
+                     "them land, the feeling and the kind of truth, not the topic:\n"
+                     + "\n".join(f"- {name} ({rate} likes/1k): {hook}" for name, rate, hook in ctx["loved"]))
+    if ctx.get("channel_hits"):
+        parts.append("The channel's biggest videos so far (titles):\n"
+                     + "\n".join(f"- {title} ({views} views)" for title, views in ctx["channel_hits"]))
+    if ctx.get("weak"):
+        parts.append("These underperformed; avoid their style of hook:\n"
+                     + "\n".join(f"- {name} ({views} views): {hook}" for name, views, hook in ctx["weak"]))
     if ctx["recent"]:
         parts.append("Already used, do not repeat these topics or hooks:\n"
                      + "\n".join(f"- {name}: {hook}" for name, hook in ctx["recent"]))
@@ -473,7 +529,9 @@ def validate_reel(raw: dict, fallback_category: str) -> tuple[dict | None, str |
 
     sections = {k: "\n".join(sec[k]) for k in SECTION_ORDER}
     script = "\n".join(v for v in sections.values() if v)
-    return {"name": name, "category": category, "sections": sections, "script": script}, None
+    series = str(raw.get("series") or "").strip() or None
+    return {"name": name, "category": category, "sections": sections, "script": script,
+            "series": series}, None
 
 
 def _unique_name(name: str, taken: set[str]) -> str:
@@ -486,7 +544,10 @@ def _unique_name(name: str, taken: set[str]) -> str:
 
 
 def _to_markdown(reel: dict) -> str:
-    out = [f"# ReelName: {reel['name']}", f"# Category: {reel['category']}", ""]
+    out = [f"# ReelName: {reel['name']}", f"# Category: {reel['category']}"]
+    if reel.get("series"):
+        out.append(f"# Series: {reel['series']}")
+    out.append("")
     for k in SECTION_ORDER:
         if reel["sections"].get(k):
             out += [f"## {k.title()}:", reel["sections"][k], ""]
@@ -591,10 +652,15 @@ def _tick(force: bool) -> dict:
         return _fail(e)
 
     batch_id = "auto" + uuid.uuid4().hex[:4]
+    allowed = {s["name"].lower(): s["id"] for s in ctx.get("series", [])}
     db = Session()
     try:
         for reel in reels:
+            sid = allowed.get((reel.get("series") or "").lower())
+            if not sid:
+                reel["series"] = None
             db.add(ReelJob(
+                series_id     = sid,
                 batch_id      = batch_id,
                 reel_name     = reel["name"],
                 script        = reel["script"],

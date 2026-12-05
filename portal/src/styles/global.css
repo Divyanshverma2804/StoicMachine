@@ -117,3 +117,8 @@ select {
   0%, 100% { opacity: 1; }
   50%       { opacity: 0.3; }
 }
+
+/* Phones: 16px inputs stop iOS from zooming in on focus */
+@media (max-width: 820px) {
+  input, select, textarea { font-size: 16px !important; }
+}

@@ -2,7 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { RefreshCw } from 'lucide-react'
-import { fetchPulse, fetchChannelSettings, saveChannelSettings, previewChannel, errorText } from '../../lib/api'
+import {
+  fetchPulse, fetchChannelSettings, saveChannelSettings, previewChannel, errorText,
+  createSeries, updateSeries, deleteSeries,
+} from '../../lib/api'
+import { useSeries } from '../../hooks/useTemplates'
+import { useIsMobile } from '../../hooks/useIsMobile'
 
 // Channel page: how the channel is doing, and how every upload presents the brand.
 export default function ChannelView() {
@@ -13,6 +18,7 @@ export default function ChannelView() {
         padding: '16px 16px calc(32px + env(safe-area-inset-bottom))',
       }}>
         <Pulse />
+        <SeriesPanel />
         <UploadSettings />
       </div>
     </div>
@@ -33,6 +39,7 @@ function Pulse() {
   })
   const [sort, setSort] = useState('date')
   const [refreshing, setRefreshing] = useState(false)
+  const isMobile = useIsMobile()
 
   const refresh = async () => {
     setRefreshing(true)
@@ -99,6 +106,29 @@ function Pulse() {
             </span>
           </div>
 
+          {isMobile ? (
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {videos.map(v => {
+                const r = per1k(v)
+                return (
+                  <a key={v.id} href={`https://youtube.com/shorts/${v.id}`} target='_blank' rel='noreferrer' style={{
+                    display: 'block', padding: '10px 0', borderTop: '1px solid var(--line-0)', textDecoration: 'none',
+                  }}>
+                    <div style={{ fontSize: 13, color: 'var(--text-0)', lineHeight: 1.35 }}>{v.title}</div>
+                    <div style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--text-2)', marginTop: 4, flexWrap: 'wrap' }}>
+                      <span style={{ color: 'var(--text-0)', fontWeight: 700 }}>{v.views.toLocaleString()} views</span>
+                      <span style={{ color: r != null && r >= 40 ? 'var(--accent)' : 'var(--text-2)' }}>
+                        {r != null ? `${r.toFixed(1)} likes/1k` : '—'}
+                      </span>
+                      {v.comments != null && <span>{v.comments} comments</span>}
+                      <span>{new Date(v.published_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span>
+                      {v.reelforge && <span style={{ color: 'var(--accent)' }}>◧ {v.reelforge.template || 'reelforge'}</span>}
+                    </div>
+                  </a>
+                )
+              })}
+            </div>
+          ) : (
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead>
@@ -132,6 +162,7 @@ function Pulse() {
               </tbody>
             </table>
           </div>
+          )}
           <Muted>
             Likes per 1,000 views shows how strongly a reel landed with the people who saw it. Write next week's
             scripts in the style of the top ones.
@@ -141,6 +172,120 @@ function Pulse() {
     </Panel>
   )
 }
+
+// ── Series ───────────────────────────────────────────────────────────
+function SeriesPanel() {
+  const qc = useQueryClient()
+  const { data } = useSeries()
+  const [editing, setEditing] = useState(null)   // series object or {} for new
+  const refresh = () => qc.invalidateQueries({ queryKey: ['series'] })
+  const list = data?.series || []
+
+  const add = async (body) => {
+    try { await createSeries(body); refresh(); toast.success(`series "${body.name}" added`) }
+    catch (e) { toast.error(errorText(e)) }
+  }
+
+  return (
+    <Panel>
+      <Title>Series</Title>
+      <Muted>
+        Numbered formats viewers come back for. A series reel gets "The Silenor Code No. 12: …" as its
+        title and a tag at the top of the video. Put <code># Series: The Silenor Code</code> in a script,
+        pick one on New, or let autopilot write for series that have autopilot on.
+      </Muted>
+      {list.map(s => (
+        <div key={s.id} style={{ borderTop: '1px solid var(--line-0)', paddingTop: 10, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: s.active ? 'var(--text-0)' : 'var(--text-3)' }}>
+              {s.name} {!s.active && <span style={{ fontWeight: 400 }}>· paused</span>}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-2)', marginTop: 3 }}>
+              next No. {s.next_no} · {s.reels} reel{s.reels === 1 ? '' : 's'} · {s.uploaded} live
+              {s.median_views != null && ` · median ${s.median_views.toLocaleString()} views`}
+              {s.autopilot && s.active && ' · autopilot writes for it'}
+            </div>
+          </div>
+          <button onClick={() => setEditing(s)} style={smallBtn}>edit</button>
+        </div>
+      ))}
+      {data?.suggested?.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', borderTop: '1px solid var(--line-0)', paddingTop: 10 }}>
+          <Muted>suggested:</Muted>
+          {data.suggested.map(s => (
+            <button key={s.name} onClick={() => add({ name: s.name })} style={chip(false)} title={s.about}>+ {s.name}</button>
+          ))}
+        </div>
+      )}
+      <div><button onClick={() => setEditing({})} style={smallBtn}>+ new series</button></div>
+      {editing && <SeriesEditor series={editing} onClose={() => setEditing(null)} onSaved={refresh} />}
+    </Panel>
+  )
+}
+
+function SeriesEditor({ series, onClose, onSaved }) {
+  const isNew = !series.id
+  const [f, setF] = useState({
+    name: series.name || '', label: series.label || '', about: series.about || '',
+    title_format: series.title_format || '{series} No. {n}: {hook}', start_at: series.start_at || 1,
+    autopilot: series.autopilot ?? true, active: series.active ?? true,
+  })
+  const set = (k) => (v) => setF(x => ({ ...x, [k]: v }))
+  const save = async () => {
+    try {
+      isNew ? await createSeries(f) : await updateSeries(series.id, f)
+      onSaved(); onClose(); toast.success('saved')
+    } catch (e) { toast.error(errorText(e)) }
+  }
+  const remove = async () => {
+    if (!confirm(`Delete "${series.name}"? Its reels keep their videos but leave the series.`)) return
+    try { await deleteSeries(series.id); onSaved(); onClose() } catch (e) { toast.error(errorText(e)) }
+  }
+  const example = f.title_format.replace('{series}', f.name || 'Series').replace('{n}', f.start_at).replace('{hook}', 'Speak less than you know')
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 150, background: 'rgba(0,0,0,0.6)',
+                                    display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+      <div onClick={e => e.stopPropagation()} style={{
+        width: '100%', maxWidth: 560, maxHeight: '90dvh', overflowY: 'auto', background: 'var(--bg-1)',
+        border: '1px solid var(--line-1)', borderRadius: '14px 14px 0 0',
+        padding: '14px 16px calc(18px + env(safe-area-inset-bottom))', display: 'flex', flexDirection: 'column', gap: 10,
+      }}>
+        <Title>{isNew ? 'New series' : `Edit ${series.name}`}</Title>
+        <Field label='name'><input value={f.name} onChange={e => set('name')(e.target.value)} style={{ ...input, width: '100%' }} /></Field>
+        <Field label='tag on the video (empty = none)'>
+          <input value={f.label} onChange={e => set('label')(e.target.value)} placeholder='THE SILENOR CODE' style={{ ...input, width: '100%' }} />
+        </Field>
+        <Field label='brief for autopilot: what every reel in this series is'>
+          <textarea value={f.about} onChange={e => set('about')(e.target.value)} rows={3} style={{ ...input, width: '100%', resize: 'vertical' }} />
+        </Field>
+        <Field label='YouTube title'>
+          <input value={f.title_format} onChange={e => set('title_format')(e.target.value)} style={{ ...input, width: '100%' }} />
+          <Muted style={{ marginTop: 4 }}>e.g. {example}</Muted>
+        </Field>
+        <Field label='first number (continue an older series)'>
+          <input type='number' min={1} value={f.start_at} onChange={e => set('start_at')(Number(e.target.value) || 1)} style={{ ...input, width: 100 }} />
+        </Field>
+        <label style={{ display: 'flex', gap: 8, fontSize: 13, color: 'var(--text-1)' }}>
+          <input type='checkbox' checked={f.autopilot} onChange={e => set('autopilot')(e.target.checked)} style={{ accentColor: 'var(--accent)' }} />
+          autopilot writes reels for this series
+        </label>
+        <label style={{ display: 'flex', gap: 8, fontSize: 13, color: 'var(--text-1)' }}>
+          <input type='checkbox' checked={f.active} onChange={e => set('active')(e.target.checked)} style={{ accentColor: 'var(--accent)' }} />
+          active (shown on New)
+        </label>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button onClick={save} style={primaryBtn(!f.name)} disabled={!f.name}>save</button>
+          <button onClick={onClose} style={smallBtn}>cancel</button>
+          {!isNew && <button onClick={remove} style={{ ...smallBtn, marginLeft: 'auto', color: '#ff6666' }}>delete</button>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const Field = ({ label, children }) => (
+  <div><div style={{ fontSize: 11, color: 'var(--text-2)', marginBottom: 4 }}>{label}</div>{children}</div>
+)
 
 // ── Upload settings ──────────────────────────────────────────────────
 function UploadSettings() {

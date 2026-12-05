@@ -23,8 +23,10 @@ from . import autopilot, webpush, notifier
 from .auth import require_auth, check_password, set_session_cookie, clear_session_cookie
 from .media import thumbnail_for, remove_media, remove_stages
 from . import ab
+from . import series as series_mod
 from .studio import router as studio_router
 from .channel import router as channel_router
+from .series import router as series_router
 
 log = logging.getLogger("main")
 
@@ -82,6 +84,7 @@ else:
 app.state.limiter = limiter
 app.include_router(studio_router)
 app.include_router(channel_router)
+app.include_router(series_router)
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -119,6 +122,8 @@ def parse_content_md(raw: str) -> list[dict]:
 
         cat_match = re.search(r"#\s*Category\s*:\s*(.+)", block, re.IGNORECASE)
         category  = cat_match.group(1).strip() if cat_match else "uncategorized"
+        series_match = re.search(r"#\s*Series\s*:\s*(.+)", block, re.IGNORECASE)
+        series_name  = series_match.group(1).strip() if series_match else None
 
         hook_m     = re.search(r"##\s*Hook\s*:\s*\n(.+?)(?=##|\Z)",     block, re.IGNORECASE|re.DOTALL)
         conflict_m = re.search(r"##\s*Conflict\s*:\s*\n(.+?)(?=##|\Z)", block, re.IGNORECASE|re.DOTALL)
@@ -142,7 +147,8 @@ def parse_content_md(raw: str) -> list[dict]:
             script   = content_match.group(1).strip()
             sections = None
 
-        reels.append({"name": reel_name, "script": script, "sections": sections, "category": category})
+        reels.append({"name": reel_name, "script": script, "sections": sections, "category": category,
+                      "series": series_name})
     return reels
 
 
@@ -297,6 +303,7 @@ async def submit_content(
     voice: str       = Form(""),
     template_id: str = Form(""),
     template_b_id: str = Form(""),       # set = also render a version B with this template ("default" = default)
+    series: str = Form(""),              # series name for reels without their own "# Series:" line
     _user: str = Depends(require_auth),
 ):
     reels = parse_content_md(content_md)
@@ -321,6 +328,7 @@ async def submit_content(
     batch_id = str(uuid.uuid4())[:8]
     db = Session()
     created = []
+    from . import series as series_mod
 
     for reel in reels:
         reel_time = per_times.get(reel["name"])
@@ -344,6 +352,8 @@ async def submit_content(
             voice         = voice if voice.strip() else None,
             template_id   = tpl_id,
         )
+        s = series_mod.get_or_create(db, reel.get("series") or series)
+        job.series_id = s.id if s else None
         if make_b:
             job.ab_group, job.variant = ab.new_group(), "A"
         db.add(job)
@@ -578,6 +588,7 @@ def _do_upload_now(job_id: int):
             script            = job.script,
             extra_description = job.script[:500],
             sections_json     = job.sections_json,
+            series            = series_mod.info(db, job),
         )
         tags     = extract_tags_from_script(job.script)
         privacy  = job.privacy

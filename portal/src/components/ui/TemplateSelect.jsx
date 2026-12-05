@@ -15,7 +15,7 @@ export default function TemplateSelect({ value, onChange, style }) {
         borderRadius: 3, padding: '5px 8px', fontFamily: 'var(--font-mono)', fontSize: 12, ...style,
       }}
     >
-      <option value=''>default{def ? ` (${def.name})` : ''}</option>
+      <option value=''>{def ? `${def.name} (default)` : 'default template'}</option>
       {templates.filter(t => !t.is_default).map(t => (
         <option key={t.id} value={t.id}>{t.name}</option>
       ))}

@@ -51,3 +51,6 @@ export const usePickWinner = () => {
     onError: (e) => toast.error(api.errorText(e, 'could not pick'), { duration: 5000 }),
   })
 }
+
+export const useSeries = () =>
+  useQuery({ queryKey: ['series'], queryFn: api.fetchSeries, staleTime: 30000 })

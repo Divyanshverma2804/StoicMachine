@@ -221,7 +221,7 @@ function ReelSlide({ job, index, total, isActive, isNear, muted, onToggleMute })
   )
 }
 
-function ApproveSheet({ job, onClose }) {
+export function ApproveSheet({ job, onClose }) {
   const approve = useApproveJob()
   const [privacy, setPrivacy] = useState(job.privacy || 'public')
   const [pickTime, setPickTime] = useState(false)

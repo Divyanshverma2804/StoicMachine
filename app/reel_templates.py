@@ -133,6 +133,7 @@ def defaults() -> dict:
             "watermark": True,
             "watermark_text": PAGE_NAME.upper(),
             "watermark_opacity": 0.28,
+            "series_label": True,             # "THE SILENOR CODE · No. 12" at the top of series reels
         },
         "outro": {
             "enabled": True,

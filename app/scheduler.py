@@ -19,6 +19,7 @@ from . import notifier
 from .media import remove_media, remove_stages, stage_dir
 from . import reel_templates
 from . import ab
+from . import series as series_mod
 from .autopilot import autopilot_tick, INTERVAL_MINUTES as AUTOPILOT_INTERVAL_MINUTES
 
 log = logging.getLogger("scheduler")
@@ -69,11 +70,17 @@ def render_tick():
         meta = {"template_id": tpl.id, "template_name": tpl.name}
         if job2.variant:
             meta["variant"] = job2.variant
+        if series_mod.assign_number(db2, job2):
+            db2.commit()
+        si = series_mod.info(db2, job2)
+        if si:
+            meta["series"] = {"name": si["name"], "n": si["n"]}
         ab.share_voice(db2, job2)
         # File name carries the job id: two versions (or a re-queued script) never overwrite each other
         output_path = render_reel(job2.reel_name, job2.script, job2.sections_json, voice=job2.voice,
                                   settings=settings, stage=stage_dir(job_id), meta=meta,
-                                  file_name=f"{job2.reel_name}_{job_id}")
+                                  file_name=f"{job2.reel_name}_{job_id}",
+                                  label=series_mod.label_text(si))
         old = job2.output_path
         if old and os.path.abspath(old) != os.path.abspath(output_path) and not (
                 db2.query(ReelJob).filter(ReelJob.output_path == old, ReelJob.id != job_id).first()):
@@ -151,6 +158,7 @@ def upload_tick():
                 script            = job.script,
                 extra_description = job.script[:500],
                 sections_json     = job.sections_json,
+                series            = series_mod.info(db, job),
             )
             tags = extract_tags_from_script(job.script)
             video_id = upload_video(

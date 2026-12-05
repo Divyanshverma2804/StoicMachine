@@ -1,16 +1,17 @@
 import React, { useState, useMemo } from 'react'
 import { useJobs } from '../../hooks/useJobs'
 import JobCard from './JobCard'
+import MobileJobCard from './MobileJobCard'
 import BulkScheduleBar from './BulkScheduleBar'
 
 const CATEGORIES = [
   'silent_power','stoic_philosophy','harsh_truths','discipline',
-  'psychological_power','respect_dynamics','masculine_mindset','self_mastery','uncategorized',
+  'psychological_power','respect_dynamics','masculine_mindset','self_mastery','focus','uncategorized',
 ]
 
 const STATUS_ORDER = ['rendering','uploading','pending','rendered','failed','done']
 
-export default function JobsList() {
+export default function JobsList({ compact = false }) {
   const { data: jobs = [], isLoading } = useJobs()
   const [catFilter, setCatFilter] = useState('')
   // ?filter=review deep link (the phone notification opens the portal straight here)
@@ -36,17 +37,27 @@ export default function JobsList() {
         base = base.filter(j => j.needs_review)
       } else if (statusFilter === 'rendered_not_scheduled') {
         base = base.filter(j => j.status === 'rendered' && !j.upload_time)
+      } else if (statusFilter === 'scheduled') {
+        base = base.filter(j => j.status === 'rendered' && j.upload_time)
+      } else if (statusFilter === 'in_progress') {
+        base = base.filter(j => ['pending', 'rendering', 'uploading'].includes(j.status))
       } else {
         base = base.filter(j => j.status === statusFilter)
       }
     }
 
+    if (compact) {
+      // Phone: what needs you first, then what's coming, then what's live (newest first)
+      const rank = (j) => j.status === 'failed' ? 0 : j.status === 'rendered' && (!j.upload_time || j.ab_group) ? 1
+        : ['pending', 'rendering', 'uploading'].includes(j.status) ? 2 : j.status === 'rendered' ? 3 : 4
+      return [...base].sort((a, b) => rank(a) - rank(b) || b.id - a.id)
+    }
     return [...base].sort((a, b) => {
       const ai = STATUS_ORDER.indexOf(a.status)
       const bi = STATUS_ORDER.indexOf(b.status)
       return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
     })
-  }, [jobs, catFilter, statusFilter])
+  }, [jobs, catFilter, statusFilter, compact])
 
   const toggleSelect = (id) => {
     setSelected(prev => {
@@ -79,6 +90,49 @@ export default function JobsList() {
       </div>
     </div>
   )
+
+  if (compact) {
+    const c = (fn) => jobs.filter(fn).length
+    const chips = [
+      ['', 'all', jobs.length],
+      ['rendered_not_scheduled', 'to approve', c(j => j.status === 'rendered' && !j.upload_time)],
+      ['scheduled', 'scheduled', c(j => j.status === 'rendered' && j.upload_time)],
+      ['in_progress', 'in progress', c(j => ['pending', 'rendering', 'uploading'].includes(j.status))],
+      ['failed', 'failed', counts.failed],
+      ['done', 'live', counts.done],
+    ]
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <div style={{ display: 'flex', gap: 6, padding: '10px 12px', overflowX: 'auto', flexShrink: 0,
+                      borderBottom: '1px solid var(--line-0)', scrollbarWidth: 'none' }}>
+          {chips.filter(([v, , n]) => v === '' || n > 0 || statusFilter === v).map(([v, label, n]) => (
+            <button key={v} onClick={() => setStatusFilter(v)} style={{
+              padding: '6px 12px', borderRadius: 16, fontSize: 12, fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap',
+              background: statusFilter === v ? 'var(--accent)' : 'transparent',
+              color: statusFilter === v ? '#000' : 'var(--text-1)',
+              border: `1px solid ${statusFilter === v ? 'var(--accent)' : 'var(--line-1)'}`,
+              fontWeight: statusFilter === v ? 700 : 400,
+            }}>{label} <span style={{ opacity: 0.6 }}>{n}</span></button>
+          ))}
+          <select value={catFilter} onChange={e => setCatFilter(e.target.value)} style={{
+            padding: '6px 10px', borderRadius: 16, fontSize: 12, fontFamily: 'var(--font-mono)',
+            background: catFilter ? 'rgba(0,229,160,0.1)' : 'transparent', color: 'var(--text-1)',
+            border: '1px solid var(--line-1)', colorScheme: 'dark',
+          }}>
+            <option value=''>any topic</option>
+            {CATEGORIES.map(x => <option key={x} value={x}>{x.replace(/_/g, ' ')}</option>)}
+          </select>
+        </div>
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          {filtered.length === 0
+            ? <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--text-3)', fontSize: 13 }}>
+                nothing here yet
+              </div>
+            : filtered.map(job => <MobileJobCard key={job.id} job={job} />)}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
