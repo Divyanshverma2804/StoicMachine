@@ -2,6 +2,9 @@
 
 Paste content script → renders reels one-by-one → uploads to YouTube on schedule.
 
+> **Deploying?** Use [ORACLE_SETUP.md](ORACLE_SETUP.md) (Oracle Cloud Always Free, ARM, $0) and `deploy-oracle.sh`.
+> The GCP section below is kept for reference.
+
 ---
 
 ## Directory Layout

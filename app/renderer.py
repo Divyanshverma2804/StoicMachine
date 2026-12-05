@@ -199,8 +199,15 @@ def _generate_voice_for_section(text: str, wav_path: str, section_key: str = "de
     import torchaudio as ta
     model  = _get_tts_model()
     params = SECTION_TTS_PARAMS.get(section_key, SECTION_TTS_PARAMS["default"])
-    exaggeration = float(os.environ.get("TTS_EXAGGERATION", str(params["exaggeration"])))
-    cfg_weight   = float(os.environ.get("TTS_CFG_WEIGHT",   str(params["cfg_weight"])))
+    exaggeration = params["exaggeration"]
+    cfg_weight   = params["cfg_weight"]
+    # TTS_EXAGGERATION / TTS_CFG_WEIGHT only tune unsectioned scripts ("default").
+    # Sectioned reels keep their per-section emotion arc (hook/punch hotter,
+    # shift calmer) — a global env override used to flatten every section.
+    # Set TTS_FORCE_GLOBAL=1 to restore the old "same params everywhere" mode.
+    if section_key == "default" or os.environ.get("TTS_FORCE_GLOBAL") == "1":
+        exaggeration = float(os.environ.get("TTS_EXAGGERATION", exaggeration))
+        cfg_weight   = float(os.environ.get("TTS_CFG_WEIGHT",   cfg_weight))
     
     # Determine which voice reference to use
     ref_clip = None
@@ -300,16 +307,29 @@ class WordStamp:
     end:   float
 
 
+_align_cache = None   # (bundle, model, tokenizer, aligner, device) — loaded once per process
+
+
+def _get_aligner():
+    global _align_cache
+    if _align_cache is None:
+        import torch, torchaudio
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        log.info(f"[align] Loading MMS_300M aligner on {device}...")
+        bundle = torchaudio.pipelines.MMS_300M
+        model_ = bundle.get_model().to(device)
+        model_.eval()
+        _align_cache = (bundle, model_, bundle.get_tokenizer(), bundle.get_aligner(), device)
+        log.info("[align] Aligner ready.")
+    return _align_cache
+
+
 def _align_wav2vec2(wav_path: str, transcript: str) -> list[WordStamp]:
     import torch, torchaudio
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    bundle, model_, tokenizer, aligner, device = _get_aligner()
     waveform, sample_rate = torchaudio.load(wav_path)
     if waveform.shape[0] > 1:
         waveform = waveform.mean(dim=0, keepdim=True)
-    bundle    = torchaudio.pipelines.MMS_300M
-    model_    = bundle.get_model().to(device)
-    tokenizer = bundle.get_tokenizer()
-    aligner   = bundle.get_aligner()
     if sample_rate != bundle.sample_rate:
         waveform = torchaudio.functional.resample(waveform, sample_rate, bundle.sample_rate)
     with torch.inference_mode():

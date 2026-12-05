@@ -1,14 +1,17 @@
 import React, { useState, useEffect } from 'react'
 import { fmtTime, utcToIST } from '../../lib/timeUtils'
+import { logout } from '../../lib/api'
 
 const TABS = [
+  { id: 'review',    label: 'review'    },
   { id: 'queue',     label: 'queue'     },
   { id: 'calendar',  label: 'calendar'  },
   { id: 'diary',     label: 'diary'     },
   { id: 'analytics', label: 'analytics' },
+  { id: 'settings',  label: 'settings'  },
 ]
 
-export default function Header({ activeTab, onTabChange }) {
+export default function Header({ activeTab, onTabChange, reviewCount = 0 }) {
   const [utc, setUtc] = useState('')
   const [ist, setIst] = useState('')
 
@@ -84,6 +87,12 @@ export default function Header({ activeTab, onTabChange }) {
             }}
           >
             {tab.label}
+            {tab.id === 'review' && reviewCount > 0 && (
+              <span style={{
+                marginLeft: 6, padding: '0 5px', borderRadius: 8, fontSize: 10,
+                background: 'var(--accent)', color: '#000', fontWeight: 700,
+              }}>{reviewCount}</span>
+            )}
           </button>
         ))}
       </nav>
@@ -152,8 +161,13 @@ export default function Header({ activeTab, onTabChange }) {
           live
         </div>
         <a
-          href='/logout'
-          onClick={e => { if (!confirm('lock session?')) e.preventDefault() }}
+          href='#'
+          onClick={async e => {
+            e.preventDefault()
+            if (!confirm('log out?')) return
+            await logout().catch(() => {})
+            window.location.href = '/'
+          }}
           style={{
             padding: '0 14px',
             borderLeft: '1px solid var(--line-0)',

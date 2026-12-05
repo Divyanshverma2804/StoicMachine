@@ -1,33 +1,32 @@
-version: "3.9"
-
 services:
   reelforge:
     build: .
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      # Bound to localhost only — reach the portal through an SSH tunnel or
+      # Cloudflare Tunnel (see ORACLE_SETUP.md). Change to "8000:8000" only if
+      # you deliberately want it on the public internet.
+      - "${PORTAL_BIND:-127.0.0.1}:8000:8000"
     env_file:
       - .env
     volumes:
-      # Persist DB, rendered videos, stock images, YT token
-      - ./app/templates:/app/app/templates   #No rebuild needed, templates are live-mounted # Just pull and the changes are instantly live
-      - ./data:/app/data
-      - ./output:/app/output
-      - ./stock:/app/stock
+      - ./app/templates:/app/app/templates    # live-mounted, no rebuild needed
+      - ./data:/app/data                       # SQLite DB + YouTube token
+      - ./output:/app/output                   # rendered videos
+      - ./stock:/app/stock                     # background images / clips
       - ./music.mp3:/app/music.mp3:ro
       - ./new_music_silent_banner.mp3:/app/new_music_silent_banner.mp3:ro
       - ./sound:/app/sound:ro
-      - ./voices:/app/voices:ro               # Allow adding new voices without container rebuild
-      - ./portal/dist:/app/portal/dist:ro     # Added new portal frontend
-      # Mount your YT client_secret.json
+      - ./voices:/app/voices:ro                # add voices without rebuilding
+      - ./portal/dist:/app/portal/dist:ro      # React portal build
       - ./client_secret.json:/app/client_secret.json:ro
-      - chatterbox_cache:/root/.cache/huggingface
-      - ./voice_ref.wav:/app/voice_ref.wav:ro
-    # Limit render concurrency — one job at a time is handled by the scheduler
-    # but you can scale workers here later
+      # Model cache: Chatterbox (huggingface) + wav2vec2 aligner (torch hub).
+      # Persisted so models download once, not on every container rebuild.
+      - model_cache:/root/.cache
     deploy:
       resources:
         limits:
-          memory: 8g
+          memory: ${MEM_LIMIT:-12g}
+
 volumes:
-  chatterbox_cache:
+  model_cache:

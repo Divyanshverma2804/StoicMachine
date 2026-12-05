@@ -1,6 +1,7 @@
 import React from 'react'
 import SubmitForm from '../submit/SubmitForm'
 import JobsList from '../jobs/JobsList'
+import AutopilotBar from '../jobs/AutopilotBar'
 
 export default function QueueTab() {
   return (
@@ -41,8 +42,11 @@ export default function QueueTab() {
           color: 'var(--text-2)',
           letterSpacing: '0.1em',
           flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
         }}>
           JOB QUEUE
+          <AutopilotBar />
         </div>
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <JobsList />

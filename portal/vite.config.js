@@ -1,16 +1,22 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// Dev server proxies API calls to a running backend (override with VITE_BACKEND)
+const BACKEND = process.env.VITE_BACKEND || 'http://localhost:8000'
+
 export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/jobs': 'http://34.30.126.66:8000',
-      '/submit': 'http://34.30.126.66:8000',
-      '/calendar': 'http://34.30.126.66:8000',
-      '/diary': 'http://34.30.126.66:8000',
-      '/analytics': 'http://34.30.126.66:8000',
-      '/logout': 'http://34.30.126.66:8000',
+      '/jobs': BACKEND,
+      '/submit': BACKEND,
+      '/calendar': BACKEND,
+      '/diary': BACKEND,
+      '/analytics': BACKEND,
+      '/auth': BACKEND,
+      '/push': BACKEND,
+      '/autopilot': BACKEND,
+      '/voices': BACKEND,
     }
   },
   build: {

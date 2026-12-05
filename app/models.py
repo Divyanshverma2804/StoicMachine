@@ -45,15 +45,27 @@ class ReelJob(Base):
     views         = Column(Integer, nullable=True, default=0)
     privacy       = Column(String(16), nullable=True, default=None)  # None = use YT_PRIVACY env
     voice         = Column(String(128), nullable=True, default=None)  # voice filename e.g. voice_ref_cilian_murphy.wav
+    source        = Column(String(16), nullable=True, default="manual")  # "manual" | "autopilot" (LLM-generated, needs review)
 
     created_at    = Column(DateTime, default=datetime.utcnow)
     updated_at    = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    @property
+    def needs_review(self) -> bool:
+        """Autopilot reels wait for a human decision: scheduling one (or uploading
+        it now) approves it, deleting it rejects it."""
+        return (
+            (self.source or "manual") == "autopilot"
+            and self.upload_time is None
+            and self.status not in (JobStatus.uploading, JobStatus.done)
+        )
 
     def as_dict(self):
         return {
             "id":           self.id,
             "batch_id":     self.batch_id,
             "reel_name":    self.reel_name,
+            "script":       self.script,
             "status":       self.status.value,   # emit plain string e.g. 'rendered', not 'JobStatus.rendered'
             "upload_time":  self.upload_time.isoformat() if self.upload_time else None,
             "output_path":  self.output_path,
@@ -64,6 +76,8 @@ class ReelJob(Base):
             "views":        self.views or 0,
             "privacy":      self.privacy or None,
             "voice":        self.voice or None,
+            "source":       self.source or "manual",
+            "needs_review": self.needs_review,
             "created_at":   self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -95,6 +109,21 @@ class ReelDraft(Base):
         }
 
 
+class PushSubscription(Base):
+    """A browser/PWA that asked for push notifications (one row per device)."""
+    __tablename__ = "push_subscriptions"
+
+    id          = Column(Integer, primary_key=True, autoincrement=True)
+    endpoint    = Column(String(1024), nullable=False, unique=True)
+    p256dh      = Column(String(256), nullable=False)
+    auth        = Column(String(256), nullable=False)
+    user_agent  = Column(String(256), nullable=True)
+    created_at  = Column(DateTime, default=datetime.utcnow)
+
+    def info(self) -> dict:
+        return {"endpoint": self.endpoint, "keys": {"p256dh": self.p256dh, "auth": self.auth}}
+
+
 def init_db():
     Base.metadata.create_all(engine)
     # Safe migration: add new columns to existing databases that lack them
@@ -109,6 +138,7 @@ def init_db():
                 ("views",    "INTEGER DEFAULT 0"),
                 ("privacy",  "VARCHAR(16) DEFAULT NULL"),
                 ("voice",    "VARCHAR(128) DEFAULT NULL"),
+                ("source",   "VARCHAR(16) DEFAULT 'manual'"),
             ]:
                 col_name, col_spec = col_def
                 if col_name not in col_names:

@@ -13,12 +13,16 @@ const STATUS_ORDER = ['rendering','uploading','pending','rendered','failed','don
 export default function JobsList() {
   const { data: jobs = [], isLoading } = useJobs()
   const [catFilter, setCatFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
+  // ?filter=review deep link (the phone notification opens the portal straight here)
+  const [statusFilter, setStatusFilter] = useState(
+    () => new URLSearchParams(window.location.search).get('filter') || ''
+  )
   const [selected, setSelected] = useState(new Set())
 
   const counts = useMemo(() => {
     const c = { pending:0, rendering:0, rendered:0, uploading:0, done:0, failed:0 }
     jobs.forEach(j => { if (c[j.status] !== undefined) c[j.status]++ })
+    c.review = jobs.filter(j => j.needs_review).length
     return c
   }, [jobs])
 
@@ -28,7 +32,9 @@ export default function JobsList() {
       base = base.filter(j => (j.category || 'uncategorized') === catFilter)
     }
     if (statusFilter) {
-      if (statusFilter === 'rendered_not_scheduled') {
+      if (statusFilter === 'review') {
+        base = base.filter(j => j.needs_review)
+      } else if (statusFilter === 'rendered_not_scheduled') {
         base = base.filter(j => j.status === 'rendered' && !j.upload_time)
       } else {
         base = base.filter(j => j.status === statusFilter)
@@ -92,6 +98,7 @@ export default function JobsList() {
           </span>
           {[
             { label: 'all', value: '' },
+            { label: 'review (autopilot)', value: 'review' },
             { label: 'rendered (unscheduled)', value: 'rendered_not_scheduled' },
             { label: 'done', value: 'done' },
             { label: 'failed', value: 'failed' },
@@ -168,7 +175,9 @@ export default function JobsList() {
             fontSize: 12,
           }}>
             <div style={{ fontSize: 28, marginBottom: 12 }}>_</div>
-            no jobs yet — paste a script to get started
+            {statusFilter === 'review'
+              ? 'nothing to review — autopilot reels show up here once rendered'
+              : 'no jobs yet — paste a script to get started'}
           </div>
         ) : (
           filtered.map(job => (

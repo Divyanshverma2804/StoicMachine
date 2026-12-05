@@ -5,3 +5,10 @@ client_secret.json
 /data/yt_token.json
 portal/node_modules/
 /stock/clips
+__pycache__/
+*.pyc
+
+# Runtime data on the server: DB, YouTube token, push keys, session secret, renders
+/data/
+/output/
+*.pem

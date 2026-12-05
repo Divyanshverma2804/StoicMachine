@@ -1,0 +1,19 @@
+# Never bake secrets or runtime data into the image — they're mounted by compose
+.env
+.env.*
+client_secret.json
+yt_token.json
+data/
+output/
+stock/
+sound/
+voices/
+*.mp3
+*.wav
+
+# Dev / build leftovers
+.git/
+docker-data/
+portal/node_modules/
+**/__pycache__/
+*.pyc

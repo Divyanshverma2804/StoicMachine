@@ -7,6 +7,7 @@ import {
   useRetryJob, useDeleteJob, useSetUploadTime,
   useSetJobPrivacy, useUploadNow, useRefreshStats,
 } from '../../hooks/useJobs'
+import { jobVideoUrl } from '../../lib/api'
 
 const PRIVACY_OPTS = [
   { value: 'public',   label: '🌍 pub'  },
@@ -18,6 +19,8 @@ export default function JobCard({ job, selected, onToggleSelect }) {
   const [showTimePicker, setShowTimePicker] = useState(false)
   const [pickedTime, setPickedTime] = useState(null)
   const [isHovered, setIsHovered] = useState(false)
+  const [showPreview, setShowPreview] = useState(false)
+  const [showScript, setShowScript] = useState(false)
 
   const retryJob     = useRetryJob()
   const deleteJob    = useDeleteJob()
@@ -28,6 +31,8 @@ export default function JobCard({ job, selected, onToggleSelect }) {
 
   const id = String(job.id)
   const isRendered = job.status === 'rendered'
+  const isAuto     = job.source === 'autopilot'
+  const canPreview = !!job.output_path && ['rendered', 'failed', 'done'].includes(job.status)
 
   const handleSetTime = () => {
     if (!pickedTime) return
@@ -94,6 +99,17 @@ export default function JobCard({ job, selected, onToggleSelect }) {
               📋
             </button>
             <StatusBadge status={job.status} />
+            {isAuto && (
+              <span title='written by autopilot (Groq LLM)' style={{
+                fontSize: 10,
+                color: job.needs_review ? '#f5a623' : 'var(--text-2)',
+                border: `1px solid ${job.needs_review ? 'rgba(245,166,35,0.4)' : 'var(--line-1)'}`,
+                padding: '1px 6px',
+                borderRadius: 2,
+              }}>
+                {job.needs_review ? 'auto · needs review' : 'auto'}
+              </span>
+            )}
             {job.category && job.category !== 'uncategorized' && (
               <span style={{
                 fontSize: 10,
@@ -167,6 +183,13 @@ export default function JobCard({ job, selected, onToggleSelect }) {
         </div>
       )}
 
+      {/* Review hint for autopilot reels */}
+      {job.needs_review && isRendered && (
+        <div style={{ fontSize: 11, color: 'var(--text-2)', margin: '4px 0' }}>
+          watch it, then approve with <b>schedule</b> / <b>upload now</b>, or reject with ✕
+        </div>
+      )}
+
       {/* Actions */}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 6 }}>
         {['failed','pending'].includes(job.status) && (
@@ -206,6 +229,15 @@ export default function JobCard({ job, selected, onToggleSelect }) {
           </>
         )}
 
+        {canPreview && (
+          <Btn size='sm' onClick={() => setShowPreview(v => !v)}>
+            {showPreview ? 'hide video' : '▶ preview'}
+          </Btn>
+        )}
+        <Btn size='sm' onClick={() => setShowScript(v => !v)}>
+          {showScript ? 'hide script' : 'script'}
+        </Btn>
+
         {job.status === 'done' && job.yt_video_id && (
           <Btn size='sm' onClick={() => refreshStats.mutate(id)} disabled={refreshStats.isPending}>
             {refreshStats.isPending ? 'fetching…' : '↻ stats'}
@@ -213,11 +245,49 @@ export default function JobCard({ job, selected, onToggleSelect }) {
         )}
 
         <Btn size='sm' variant='danger' onClick={() => {
-          if (confirm('delete job?')) deleteJob.mutate(id)
+          if (confirm(job.needs_review ? 'reject and delete this reel?' : 'delete job?')) deleteJob.mutate(id)
         }}>
           ✕
         </Btn>
       </div>
+
+      {/* Inline video preview (9:16) */}
+      {showPreview && canPreview && (
+        <div style={{ marginTop: 10 }}>
+          <video
+            src={jobVideoUrl(id)}
+            controls
+            playsInline
+            preload='metadata'
+            style={{
+              width: 240,
+              maxWidth: '100%',
+              aspectRatio: '9 / 16',
+              background: '#000',
+              border: '1px solid var(--line-1)',
+              borderRadius: 3,
+              display: 'block',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Script */}
+      {showScript && (
+        <pre style={{
+          marginTop: 10,
+          padding: '10px 12px',
+          background: 'var(--bg-2)',
+          border: '1px solid var(--line-1)',
+          borderRadius: 3,
+          fontSize: 12,
+          color: 'var(--text-1)',
+          whiteSpace: 'pre-wrap',
+          fontFamily: 'var(--font-mono)',
+        }}>
+          {job.script}
+        </pre>
+      )}
 
       {/* Time picker inline */}
       {showTimePicker && (

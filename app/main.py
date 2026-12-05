@@ -8,7 +8,6 @@ from typing import Optional
 
 from fastapi import FastAPI, Request, Form, HTTPException, Depends
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 # from fastapi.templating import Jinja2Templates
 
@@ -20,24 +19,13 @@ from slowapi.errors import RateLimitExceeded
 from .models import init_db, Session, ReelJob, ReelDraft, JobStatus
 from .scheduler import start_scheduler, stop_scheduler
 from .uploader import upload_video, build_yt_title_and_description, extract_tags_from_script, fetch_video_stats
+from . import autopilot, webpush, notifier
+from .auth import require_auth, check_password, set_session_cookie, clear_session_cookie
+from .media import thumbnail_for, remove_media
 
 log = logging.getLogger("main")
 
-# ── HTTP Basic Auth ───────────────────────────────────────
-_security    = HTTPBasic()
-_PORTAL_USER = os.environ.get("PORTAL_USER",     "admin")
-_PORTAL_PASS = os.environ.get("PORTAL_PASSWORD", "reelforge")
-
-def require_auth(creds: HTTPBasicCredentials = Depends(_security)):
-    ok_user = secrets.compare_digest(creds.username.encode(), _PORTAL_USER.encode())
-    ok_pass = secrets.compare_digest(creds.password.encode(), _PORTAL_PASS.encode())
-    if not (ok_user and ok_pass):
-        raise HTTPException(
-            status_code=401,
-            detail="Unauthorized",
-            headers={"WWW-Authenticate": "Basic realm='ReelForge'"},
-        )
-    return creds.username
+# ── Auth: see app/auth.py (login form + session cookie; Basic still works for curl) ──
 
 logging.basicConfig(
     level=logging.INFO,
@@ -76,6 +64,12 @@ limiter = Limiter(key_func=get_remote_address, default_limits=["200/minute"])
 app     = FastAPI(title="ReelForge", lifespan=lifespan)
 # ── Serve React portal ────────────────────────────────────
 import pathlib
+import mimetypes
+# Don't trust the OS mime table (Windows often maps .js to text/plain, which
+# browsers refuse to execute as a module script)
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 _DIST = pathlib.Path(__file__).parent.parent / "portal" / "dist"
 
 if _DIST.exists():
@@ -161,10 +155,105 @@ def parse_content_md(raw: str) -> list[dict]:
 #     return templates.TemplateResponse("index.html", {"request": request, "jobs": jobs, "counts": counts})
 
 @app.get("/", response_class=HTMLResponse)
-@limiter.limit("60/minute")
-async def index(request: Request, _user: str = Depends(require_auth)):
+@limiter.limit("120/minute")
+async def index(request: Request):
+    # No auth here: index.html holds no data. Every API call is authenticated and
+    # the app shows a login screen on 401 (works inside an installed PWA).
     from fastapi.responses import FileResponse
-    return FileResponse(str(_DIST / "index.html"))
+    return FileResponse(str(_DIST / "index.html"), headers={"Cache-Control": "no-cache"})
+
+
+# ── PWA files (manifest, service worker, icons) from portal/dist ─────────
+def _dist_file(name: str, media_type: str, extra: dict | None = None):
+    from fastapi.responses import FileResponse
+    if not (_DIST / name).is_file():
+        raise HTTPException(404, "Not Found")
+    return FileResponse(str(_DIST / name), media_type=media_type,
+                        headers={"Cache-Control": "no-cache", **(extra or {})})
+
+
+# Explicit routes (a "/{name}" catch-all would shadow /jobs, /voices, ...)
+@app.get("/manifest.webmanifest", include_in_schema=False)
+async def pwa_manifest():
+    return _dist_file("manifest.webmanifest", "application/manifest+json")
+
+
+@app.get("/sw.js", include_in_schema=False)
+async def pwa_service_worker():
+    return _dist_file("sw.js", "text/javascript", {"Service-Worker-Allowed": "/"})
+
+
+@app.get("/icons/{name}", include_in_schema=False)
+async def pwa_icon(name: str):
+    from fastapi.responses import FileResponse
+    path = (_DIST / "icons" / name)
+    if "/" in name or "\\" in name or not name.endswith(".png") or not path.is_file():
+        raise HTTPException(404, "Not Found")
+    return FileResponse(str(path), media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=604800"})
+
+
+# ── Login ─────────────────────────────────────────────────
+
+@app.post("/auth/login", response_class=JSONResponse)
+@limiter.limit("10/minute")
+async def login(request: Request, username: str = Form(...), password: str = Form(...)):
+    if not check_password(username, password):
+        log.warning(f"[auth] failed login for {username!r} from {get_remote_address(request)}")
+        raise HTTPException(401, "Wrong username or password")
+    resp = JSONResponse({"ok": True, "user": username})
+    set_session_cookie(resp, request, username)
+    return resp
+
+
+@app.post("/auth/logout", response_class=JSONResponse)
+async def logout(request: Request):
+    resp = JSONResponse({"ok": True})
+    clear_session_cookie(resp)
+    return resp
+
+
+@app.get("/auth/me", response_class=JSONResponse)
+async def me(request: Request, user: str = Depends(require_auth)):
+    return {"user": user}
+
+
+# ── Web Push (PWA notifications) ──────────────────────────
+
+@app.get("/push/key", response_class=JSONResponse)
+async def push_key(request: Request, _user: str = Depends(require_auth)):
+    return {"publicKey": webpush.public_key(), "devices": webpush.count()}
+
+
+@app.post("/push/subscribe", response_class=JSONResponse)
+@limiter.limit("20/minute")
+async def push_subscribe(request: Request, _user: str = Depends(require_auth)):
+    try:
+        info = await request.json()
+        devices = webpush.subscribe(info, request.headers.get("user-agent", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "devices": devices}
+
+
+@app.post("/push/unsubscribe", response_class=JSONResponse)
+async def push_unsubscribe(request: Request, _user: str = Depends(require_auth)):
+    info = await request.json()
+    webpush.unsubscribe(info.get("endpoint", ""))
+    return {"ok": True, "devices": webpush.count()}
+
+
+@app.post("/push/test", response_class=JSONResponse)
+@limiter.limit("6/minute")
+async def push_test(request: Request, _user: str = Depends(require_auth)):
+    n = await _run_sync(webpush.send_all, "ReelForge test", "Notifications are working.",
+                        "/?view=settings", "test")
+    return {"ok": True, "delivered": n, "devices": webpush.count()}
+
+
+async def _run_sync(fn, *args):
+    import asyncio
+    return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
 
 @app.get("/voices", response_class=JSONResponse)
@@ -568,10 +657,160 @@ async def delete_job(request: Request, job_id: int, _user: str = Depends(require
     if not job:
         db.close()
         raise HTTPException(404, "Job not found")
+    if job.status in (JobStatus.rendering, JobStatus.uploading):
+        db.close()
+        raise HTTPException(409, f"Job is {job.status.value} right now; delete it once that finishes")
+    # Remove the rendered file (+ thumbnail) too, otherwise rejected reels pile up on disk
+    remove_media(job.output_path)
     db.delete(job)
     db.commit()
     db.close()
     return {"ok": True}
+
+
+# ── Video preview (review reels before they go live) ─────
+
+_OUTPUT_ROOT = os.path.realpath(os.environ.get("OUTPUT_FOLDER", "output"))
+
+@app.get("/jobs/{job_id}/video")
+@limiter.limit("120/minute")
+async def job_video(request: Request, job_id: int, _user: str = Depends(require_auth)):
+    from fastapi.responses import FileResponse
+    db  = Session()
+    job = db.query(ReelJob).filter(ReelJob.id == job_id).first()
+    path = job.output_path if job else None
+    db.close()
+    if not path:
+        raise HTTPException(404, "No rendered video for this job")
+    real = os.path.realpath(path)
+    if not real.startswith(_OUTPUT_ROOT + os.sep) or not os.path.isfile(real):
+        raise HTTPException(404, "Video file not found")
+    return FileResponse(real, media_type="video/mp4")
+
+
+@app.get("/jobs/{job_id}/thumb")
+@limiter.limit("300/minute")
+async def job_thumb(request: Request, job_id: int, _user: str = Depends(require_auth)):
+    """Poster frame for the review feed; generated with ffmpeg on first request."""
+    from fastapi.responses import FileResponse
+    db  = Session()
+    job = db.query(ReelJob).filter(ReelJob.id == job_id).first()
+    path = job.output_path if job else None
+    db.close()
+    if not path:
+        raise HTTPException(404, "No rendered video for this job")
+    real = os.path.realpath(path)
+    if not real.startswith(_OUTPUT_ROOT + os.sep) or not os.path.isfile(real):
+        raise HTTPException(404, "Video file not found")
+    thumb = await _run_sync(thumbnail_for, real)
+    if not thumb:
+        raise HTTPException(404, "Thumbnail unavailable")
+    return FileResponse(thumb, media_type="image/jpeg",
+                        headers={"Cache-Control": "private, max-age=86400"})
+
+
+# ── Approve (one tap from the phone review feed) ─────────
+
+# Publishing slots, in PUBLISH_TZ local time (default IST): "next slot" picks the
+# earliest one that's at least 15 min away and not within an hour of another upload.
+_PUBLISH_SLOTS = [s.strip() for s in os.environ.get("PUBLISH_SLOTS", "09:00,13:00,18:00,21:00").split(",") if s.strip()]
+_PUBLISH_TZ    = os.environ.get("PUBLISH_TZ_OFFSET", "+05:30")
+
+
+def _tz_offset() -> timedelta:
+    sign = -1 if _PUBLISH_TZ.startswith("-") else 1
+    hh, _, mm = _PUBLISH_TZ.lstrip("+-").partition(":")
+    return sign * timedelta(hours=int(hh or 0), minutes=int(mm or 0))
+
+
+def next_free_slot(db, now_utc: datetime | None = None) -> datetime:
+    """Returns a naive-UTC datetime for the next unclaimed publishing slot."""
+    now_utc = now_utc or datetime.utcnow()
+    off     = _tz_offset()
+    taken   = [t for (t,) in db.query(ReelJob.upload_time).filter(
+        ReelJob.upload_time != None,
+        ReelJob.status.in_([JobStatus.pending, JobStatus.rendering, JobStatus.rendered, JobStatus.uploading]),
+    ).all()]
+    slots = []
+    for s in _PUBLISH_SLOTS:
+        try:
+            hh, mm = (int(x) for x in s.split(":"))
+            slots.append((hh, mm))
+        except ValueError:
+            continue
+    slots = sorted(slots) or [(18, 0)]
+    local_today = (now_utc + off).date()
+    for day in range(30):
+        d = local_today + timedelta(days=day)
+        for hh, mm in slots:
+            cand = datetime(d.year, d.month, d.day, hh, mm) - off
+            if cand < now_utc + timedelta(minutes=15):
+                continue
+            if any(abs((cand - t).total_seconds()) < 3600 for t in taken):
+                continue
+            return cand
+    return now_utc + timedelta(hours=1)
+
+
+@app.post("/jobs/{job_id}/approve", response_class=JSONResponse)
+@limiter.limit("30/minute")
+async def approve_job(
+    request: Request,
+    job_id: int,
+    mode: str    = Form("next_slot"),   # next_slot | now | at
+    at: str      = Form(""),            # ISO datetime in UTC, for mode=at
+    privacy: str = Form(""),
+    _user: str = Depends(require_auth),
+):
+    db  = Session()
+    try:
+        job = db.query(ReelJob).filter(ReelJob.id == job_id).first()
+        if not job:
+            raise HTTPException(404, "Job not found")
+        if job.status != JobStatus.rendered:
+            raise HTTPException(400, f"Job is {job.status.value}; only rendered reels can be approved")
+        if privacy in {"public", "private", "unlisted"}:
+            job.privacy = privacy
+        if mode == "now":
+            db.commit()
+            threading.Thread(target=_do_upload_now, args=(job_id,), daemon=True).start()
+            return {"ok": True, "mode": "now", "message": "Uploading now"}
+        if mode == "at":
+            try:
+                when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+            except ValueError:
+                raise HTTPException(400, "Invalid 'at' datetime (ISO 8601, UTC)")
+            if when.tzinfo:
+                from datetime import timezone as _tz
+                when = when.astimezone(_tz.utc).replace(tzinfo=None)
+        elif mode == "next_slot":
+            when = next_free_slot(db)
+        else:
+            raise HTTPException(400, "mode must be next_slot, now or at")
+        job.upload_time = when
+        job.updated_at  = datetime.utcnow()
+        db.commit()
+        return {"ok": True, "mode": mode, "upload_time": when.isoformat()}
+    finally:
+        db.close()
+
+
+# ── Autopilot ─────────────────────────────────────────────
+
+@app.get("/autopilot", response_class=JSONResponse)
+@limiter.limit("60/minute")
+async def autopilot_status(request: Request, _user: str = Depends(require_auth)):
+    return autopilot.status()
+
+
+@app.post("/autopilot/run", response_class=JSONResponse)
+@limiter.limit("6/minute")
+async def autopilot_run(request: Request, _user: str = Depends(require_auth)):
+    """Generate scripts now, even if the queue isn't idle (review cap still applies)."""
+    if not autopilot.is_active():
+        raise HTTPException(400, "Autopilot is off: set GROQ_API_KEY (and AUTOPILOT_ENABLED=1) in .env")
+    threading.Thread(target=autopilot.autopilot_tick, kwargs={"force": True}, daemon=True).start()
+    return {"ok": True, "message": "Autopilot started; new reels appear in the queue shortly"}
 
 
 @app.post("/jobs/{job_id}/refresh_stats")

@@ -92,3 +92,39 @@ export const useRefreshStats = () => {
     onError: () => toast.error('stats fetch failed'),
   })
 }
+
+export const useAutopilot = () =>
+  useQuery({
+    queryKey: ['autopilot'],
+    queryFn: api.fetchAutopilot,
+    refetchInterval: 15000,
+    staleTime: 5000,
+  })
+
+export const useRunAutopilot = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.runAutopilot,
+    onSuccess: () => {
+      toast.success('autopilot is writing new scripts')
+      // Groq + queueing takes a few seconds; refresh a couple of times
+      ;[4000, 12000, 30000].forEach(ms => setTimeout(() => {
+        qc.invalidateQueries(['jobs']); qc.invalidateQueries(['autopilot'])
+      }, ms))
+    },
+    onError: (e) => toast.error(e?.response?.data?.detail || 'autopilot failed to start'),
+  })
+}
+
+export const useApproveJob = () => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, mode, at, privacy }) => api.approveJob(id, mode, at, privacy),
+    onSuccess: (data) => {
+      qc.invalidateQueries(['jobs']); qc.invalidateQueries(['autopilot'])
+      if (data.mode === 'now') toast.success('approved · uploading now')
+      else toast.success(`approved · goes live ${new Date(data.upload_time + 'Z').toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`)
+    },
+    onError: (e) => toast.error(e?.response?.data?.detail || 'approve failed'),
+  })
+}

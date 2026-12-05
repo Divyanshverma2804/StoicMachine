@@ -15,11 +15,16 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from .models import Session, ReelJob, ReelDraft, JobStatus
 from .renderer import render_reel
 from .uploader import upload_video, build_yt_title_and_description, extract_tags_from_script, fetch_video_stats
+from . import notifier
+from .media import remove_media
+from .autopilot import autopilot_tick, INTERVAL_MINUTES as AUTOPILOT_INTERVAL_MINUTES
 
 log = logging.getLogger("scheduler")
 
-# A job stuck in 'rendering' for longer than this is considered dead
-RENDER_TIMEOUT_MINUTES = int(os.environ.get("RENDER_TIMEOUT_MINUTES", "20"))
+# A job stuck in 'rendering' for longer than this is considered dead.
+# CPU-only renders take ~15 min on 4 x86 vCPUs and ~20-30 min on Oracle ARM,
+# so this must sit well above a normal render or healthy jobs get killed.
+RENDER_TIMEOUT_MINUTES = int(os.environ.get("RENDER_TIMEOUT_MINUTES", "60"))
 
 MAX_RETRY = int(os.environ.get("RENDER_MAX_RETRY", "3"))
 
@@ -65,6 +70,8 @@ def render_tick():
         job2.updated_at  = _utcnow()
         db2.commit()
         log.info(f"[scheduler] job #{job_id} → rendered OK")
+        if job2.needs_review:
+            _notify_ready_for_review(job2)
 
     except Exception as e:
         log.error(f"[scheduler] render FAILED job #{job_id}: {e}")
@@ -75,8 +82,25 @@ def render_tick():
         job2.error_msg  = str(e)
         job2.updated_at = _utcnow()
         db2.commit()
+        if job2.status == JobStatus.failed:
+            notifier.notify(f"Render failed: {job2.reel_name}", str(e)[:300],
+                            tags="warning", priority=4, click=f"/?view=queue&job={job2.id}")
     finally:
         db2.close()
+
+
+def _notify_ready_for_review(job: ReelJob):
+    """Push: an autopilot reel finished rendering and needs approve / delete."""
+    try:
+        sections = json.loads(job.sections_json or "{}")
+    except ValueError:
+        sections = {}
+    hook  = (sections.get("hook")  or "").split("\n")[0]
+    punch = (sections.get("punch") or "").split("\n")[0]
+    body  = f"{hook}\n… {punch}\n[{job.category}] Tap to watch, then approve or reject."
+    notifier.notify(f"Reel ready for review: {job.reel_name}", body,
+                    tags="movie_camera", priority=3,
+                    click=notifier.review_url(job.id), tag=f"job-{job.id}")
 
 
 # ── Upload tick ───────────────────────────────────────────
@@ -141,6 +165,9 @@ def upload_tick():
             job.retry_count += 1
             job.status    = JobStatus.failed if job.retry_count >= MAX_RETRY else JobStatus.rendered
             job.error_msg = str(e)
+            if job.status == JobStatus.failed:
+                notifier.notify(f"Upload failed: {job.reel_name}", str(e)[:300],
+                                tags="warning", priority=4, click=f"/?view=queue&job={job.id}")
         finally:
             job.updated_at = _utcnow()
             db.commit()
@@ -327,8 +354,7 @@ def cleanup_tick():
         path = job.output_path
         try:
             if path and os.path.isfile(path):
-                size = os.path.getsize(path)
-                os.remove(path)
+                size = remove_media(path)          # video + review thumbnail
                 freed_bytes   += size
                 deleted_count += 1
                 log.info(
@@ -370,11 +396,17 @@ def start_scheduler():
                        id="stats_tick",    replace_existing=True)
     _scheduler.add_job(cleanup_tick,  "interval", hours=24,
                        id="cleanup_tick",  replace_existing=True)
+    # Autopilot: LLM-written reels when the queue runs dry (no-op without GROQ_API_KEY).
+    # First run 5 min after startup so a restart doesn't instantly generate.
+    _scheduler.add_job(autopilot_tick, "interval", minutes=max(AUTOPILOT_INTERVAL_MINUTES, 5),
+                       id="autopilot_tick", replace_existing=True, max_instances=1,
+                       next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5))
     _scheduler.start()
     log.info(
         f"[scheduler] Started — render+upload every 60s | "
         f"watchdog every 5m (timeout={RENDER_TIMEOUT_MINUTES}m, max_retry={MAX_RETRY}) | "
-        f"stats every 6h | cleanup every 24h (keep {_KEEP_RECENT} recent)"
+        f"stats every 6h | cleanup every 24h (keep {_KEEP_RECENT} recent) | "
+        f"autopilot every {AUTOPILOT_INTERVAL_MINUTES}m"
     )
 
 

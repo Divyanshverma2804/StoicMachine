@@ -1,6 +1,35 @@
 import axios from 'axios'
 
-const api = axios.create({ baseURL: '' })
+const api = axios.create({ baseURL: '', withCredentials: true })
+
+// Any 401 → the app swaps to the login screen (session expired / logged out)
+api.interceptors.response.use(
+  (r) => r,
+  (err) => {
+    if (err?.response?.status === 401 && !err.config?.url?.startsWith('/auth/login')) {
+      window.dispatchEvent(new Event('rf_unauthorized'))
+    }
+    return Promise.reject(err)
+  },
+)
+
+// ── Auth ──────────────────────────────────────────────────
+export const fetchMe = () => api.get('/auth/me').then(r => r.data)
+
+export const login = (username, password) => {
+  const fd = new FormData()
+  fd.append('username', username)
+  fd.append('password', password)
+  return api.post('/auth/login', fd).then(r => r.data)
+}
+
+export const logout = () => api.post('/auth/logout').then(r => r.data)
+
+// ── Push notifications ────────────────────────────────────
+export const fetchPushKey = () => api.get('/push/key').then(r => r.data)
+export const pushSubscribe = (sub) => api.post('/push/subscribe', sub).then(r => r.data)
+export const pushUnsubscribe = (endpoint) => api.post('/push/unsubscribe', { endpoint }).then(r => r.data)
+export const pushTest = () => api.post('/push/test').then(r => r.data)
 
 // ── Jobs ──────────────────────────────────────────────────
 export const fetchJobs = () =>
@@ -81,3 +110,24 @@ export const deleteDiaryEntry = (id) =>
 // ── Analytics ─────────────────────────────────────────────
 export const fetchAnalytics = () =>
   api.get('/analytics/categories').then(r => r.data)
+
+// ── Autopilot ─────────────────────────────────────────────
+export const fetchAutopilot = () =>
+  api.get('/autopilot').then(r => r.data)
+
+export const runAutopilot = () =>
+  api.post('/autopilot/run').then(r => r.data)
+
+// Rendered mp4 for in-portal review (same-origin, uses the portal's basic auth)
+export const jobVideoUrl = (id) => `/jobs/${id}/video`
+
+export const jobThumbUrl = (id) => `/jobs/${id}/thumb`
+
+// mode: 'next_slot' | 'now' | 'at' (at = ISO string in UTC)
+export const approveJob = (id, mode, at = '', privacy = '') => {
+  const fd = new FormData()
+  fd.append('mode', mode)
+  if (at) fd.append('at', at)
+  if (privacy) fd.append('privacy', privacy)
+  return api.post(`/jobs/${id}/approve`, fd).then(r => r.data)
+}
