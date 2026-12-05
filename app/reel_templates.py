@@ -108,7 +108,7 @@ def defaults() -> dict:
             "color_power": "#FFE100",
             "color_engage": "#FFC800",
             "color_punch": "#FFE100",
-            "hook_style": "word_flash",       # word_flash | line
+            "hook_style": "word_flash",       # word_flash | line | build (words add up into the line)
             "hook_word_duration": 0.18,
             "power_words": list(_POWER_WORDS),
             "power_pill": True,
@@ -116,9 +116,20 @@ def defaults() -> dict:
             "wrap_punch": 18,
             "hook_y": 380,
             "body_bottom_y": 1500,
+            "uppercase": False,               # every caption in capitals
+            "outline": True,                  # black outline around letters
+            "box": False,                     # dark box behind every caption line
+            "box_opacity": 0.45,
+            "punch_style": "center",          # center | slam (lands big, settles)
         },
         "visuals": {
             "stock_folder": os.environ.get("STOCK_FOLDER", "stock"),
+            "stock_match": "",                # only images whose file name has one of these words
+            "grade": "none",                  # none | mono | noir | warm | cold | sepia | teal_orange
+            "blur": 0.0,                      # soften the background (px)
+            "grain": 0.0,                     # film grain strength
+            "letterbox": 0,                   # cinematic black bars, px top and bottom
+            "flash_at_punch": False,          # quick white flash as the punch line lands
             "switch_bg_at_shift": True,
             "zoom_speed": 0.008,
             "zoom_pulses": True,
@@ -160,8 +171,13 @@ _RANGES = {
     "overlay_hook": (0.0, 1.0), "overlay_body": (0.0, 1.0), "overlay_shift": (0.0, 1.0),
     "overlay_punch": (0.0, 1.0), "overlay_engage": (0.0, 1.0), "watermark_opacity": (0.0, 1.0),
     "hold": (0.0, 10.0),
+    "box_opacity": (0.0, 1.0), "blur": (0.0, 20.0), "grain": (0.0, 0.3), "letterbox": (0, 300),
 }
-_CHOICES = {"hook_style": ("word_flash", "line")}
+_CHOICES = {
+    "hook_style": ("word_flash", "line", "build"),
+    "punch_style": ("center", "slam"),
+    "grade": ("none", "mono", "noir", "warm", "cold", "sepia", "teal_orange"),
+}
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 

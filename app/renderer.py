@@ -548,9 +548,35 @@ def _get_section_times(
 # TEXT HELPERS
 # ═══════════════════════════════════════════════════════════════════
 
+_FONT_CACHE: dict = {}
+
+
+def fit_font_size(text: str, font: str, font_size: int, max_w: int, stroke: int = 0) -> int:
+    """Shrink font_size until the widest line fits max_w (so words never split mid-word)."""
+    try:
+        from PIL import ImageFont
+
+        def width(sz):
+            key = (font, sz)
+            if key not in _FONT_CACHE:
+                _FONT_CACHE[key] = ImageFont.truetype(font, sz)
+            f = _FONT_CACHE[key]
+            return max((f.getlength(l) for l in text.split("\n") if l.strip()), default=0) + 2 * stroke
+
+        size = int(font_size)
+        limit = max(int(font_size * 0.55), 20)
+        while size > limit and width(size) > max_w:
+            size -= 2
+        return size
+    except Exception:
+        return int(font_size)
+
+
 def make_text_clip(text, font, font_size, color, method="label",
                    stroke_color=None, stroke_width=0, size=None):
-    """Always adds \n\n padding and enforces TEXT_WIDTH cap."""
+    """Always adds \n\n padding and enforces TEXT_WIDTH cap; long lines shrink to fit."""
+    box_w = size[0] if size and size[0] else TEXT_WIDTH
+    font_size = fit_font_size(text, font, font_size, int(box_w * 0.97), int(stroke_width or 0))
     padded = text + "\n\n"
     kwargs = dict(
         text=padded, font=font, font_size=font_size, color=color,
@@ -736,46 +762,49 @@ def build_dynamic_overlay(total_dur: float, section_times: dict, vis: dict | Non
 # ═══════════════════════════════════════════════════════════════════
 
 def build_vignette(total_dur: float) -> list:
-    VIGNETTE_H = 280
-    clips = []
+    """Soft dark gradients at the top and bottom (keeps the watermark and captions readable)."""
+    H = 320
 
-    def top_frame(t):
-        frame = np.zeros((VIGNETTE_H, VIDEO_W, 3), dtype=np.uint8)
-        return frame
+    def band(alpha_from: float, alpha_to: float, y: int):
+        grad = np.linspace(alpha_from, alpha_to, H, dtype=np.float32)
+        mask = ImageClip(np.tile(grad[:, None], (1, VIDEO_W)), is_mask=True).with_duration(total_dur)
+        return (ColorClip((VIDEO_W, H), color=COLOR_BLACK, duration=total_dur)
+                .with_mask(mask).with_position((0, y)))
 
-    def top_mask(t):
-        gradient = np.linspace(0.72, 0.0, VIGNETTE_H, dtype=np.float32)
-        mask = np.tile(gradient[:, np.newaxis], (1, VIDEO_W))
-        return mask
-
-    top = (VideoClip(top_frame, duration=total_dur)
-           .with_position((0, 0)))
-
-    def bot_frame(t):
-        frame = np.zeros((VIGNETTE_H, VIDEO_W, 3), dtype=np.uint8)
-        return frame
-
-    bot = (VideoClip(bot_frame, duration=total_dur)
-           .with_position((0, VIDEO_H - VIGNETTE_H)))
-
-    # Approximate with ColorClip gradients
-    top_vig = (
-        ColorClip((VIDEO_W, VIGNETTE_H), color=COLOR_BLACK, duration=total_dur)
-        .with_opacity(0.55)
-        .with_position((0, 0))
-    )
-    bot_vig = (
-        ColorClip((VIDEO_W, VIGNETTE_H), color=COLOR_BLACK, duration=total_dur)
-        .with_opacity(0.60)
-        .with_position((0, VIDEO_H - VIGNETTE_H))
-    )
-    clips.extend([top_vig, bot_vig])
-    return clips
+    return [band(0.70, 0.0, 0), band(0.0, 0.78, VIDEO_H - H)]
 
 
 # ═══════════════════════════════════════════════════════════════════
 # BACKGROUND — dual image with crossfade at shift section
 # ═══════════════════════════════════════════════════════════════════
+
+GRADES = ("none", "mono", "noir", "warm", "cold", "sepia", "teal_orange")
+
+
+def prepare_image(path: str, grade: str = "none", blur: float = 0.0):
+    """Background image as an RGB array, colour-graded and softened per the template."""
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+    img = Image.open(path).convert("RGB")
+    if blur and blur > 0:
+        img = img.filter(ImageFilter.GaussianBlur(radius=float(blur)))
+    if grade == "mono":
+        img = ImageOps.grayscale(img).convert("RGB")
+    elif grade == "noir":
+        g = ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
+        img = ImageEnhance.Contrast(g).enhance(1.35).convert("RGB")
+        img = ImageEnhance.Brightness(img).enhance(0.88)
+    elif grade == "sepia":
+        img = ImageOps.colorize(ImageOps.grayscale(img), black="#120c06", mid="#7a5c3a", white="#f3e3c4")
+    elif grade == "teal_orange":
+        toned = ImageOps.colorize(ImageOps.grayscale(img), black="#041a22", mid="#5f6f69", white="#ffd3a1")
+        img = Image.blend(img, toned, 0.55)
+    elif grade in ("warm", "cold"):
+        arr = np.asarray(img).astype(np.float32)
+        mul = np.array([1.08, 1.0, 0.84] if grade == "warm" else [0.86, 0.97, 1.12], dtype=np.float32)
+        img = Image.fromarray(np.clip(arr * mul, 0, 255).astype(np.uint8))
+        img = ImageEnhance.Color(img).enhance(0.85)
+    return np.asarray(img)
+
 
 def build_background(
     image1: str,
@@ -784,6 +813,8 @@ def build_background(
     shift_time: float | None,
     zoom_speed: float = 0.008,
     zoom_pulses: bool = True,
+    grade: str = "none",
+    blur: float = 0.0,
 ) -> list:
     """
     Two background images. If shift_time is available, crossfade
@@ -798,13 +829,18 @@ def build_background(
         pulse2 = 0.012 if (12.0 < t < 12.25) else 0.0
         return base + pulse + pulse2
 
+    same = image1 == image2
+    styled = (grade and grade != "none") or (blur and blur > 0)
+    if styled:
+        image1 = prepare_image(image1, grade, blur)
+        image2 = image1 if same else prepare_image(image2, grade, blur)
     bg1 = (
         ImageClip(image1).with_duration(total_dur).resized(height=VIDEO_H)
     )
     bg1 = bg1.cropped(x_center=bg1.w/2, width=VIDEO_W, height=VIDEO_H)
     bg1 = bg1.with_effects([vfx.Resize(zoom_func)])
 
-    if image1 == image2 or shift_time is None:
+    if same or shift_time is None:
         return [bg1]
 
     # Second image fades in at shift_time
@@ -827,6 +863,34 @@ def build_background(
     )
 
     return [bg1, bg2]
+
+
+def build_grain(total_dur: float, strength: float) -> VideoClip:
+    """Film grain: a few noise frames cycled at 12 fps, laid over the picture."""
+    rng = np.random.default_rng(7)
+    frames = []
+    for _ in range(6):
+        n = rng.normal(128, 48, (VIDEO_H // 2, VIDEO_W // 2)).clip(0, 255).astype(np.uint8)
+        n = np.repeat(np.repeat(n, 2, axis=0), 2, axis=1)
+        frames.append(np.stack([n, n, n], axis=-1))
+    return (VideoClip(lambda t: frames[int(t * 12) % len(frames)], duration=total_dur)
+            .with_opacity(float(strength)))
+
+
+def build_letterbox(total_dur: float, bar: int) -> list:
+    """Cinematic black bars, top and bottom."""
+    bar = int(bar)
+    return [ColorClip((VIDEO_W, bar), color=COLOR_BLACK, duration=total_dur).with_position((0, 0)),
+            ColorClip((VIDEO_W, bar), color=COLOR_BLACK, duration=total_dur).with_position((0, VIDEO_H - bar))]
+
+
+def build_punch_flash(punch_time: float | None, total_dur: float) -> list:
+    """A quick white flash as the punch line lands."""
+    if punch_time is None or punch_time >= total_dur:
+        return []
+    return [ColorClip((VIDEO_W, VIDEO_H), color=COLOR_WHITE, duration=0.28)
+            .with_opacity(0.55).with_start(max(punch_time - 0.04, 0))
+            .with_effects([vfx.FadeOut(0.24)])]
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -907,8 +971,32 @@ def build_subtitle_clips(
     col  = lambda k, d: _rgb(cap.get(f"color_{k}", ""), d)
     wrap_body  = int(cap.get("wrap_body", WRAP_WIDTH_NORMAL))
     wrap_punch = int(cap.get("wrap_punch", WRAP_WIDTH_PUNCH))
+    if cap.get("uppercase"):          # capitals are wider: fewer letters per line
+        wrap_body, wrap_punch = max(8, round(wrap_body * 0.85)), max(8, round(wrap_punch * 0.85))
     text_bottom = int(cap.get("body_bottom_y", TEXT_BOTTOM_Y))
     power_words = cap.get("power_words")
+    upper   = bool(cap.get("uppercase"))
+    outline = bool(cap.get("outline", True))
+    box_all = bool(cap.get("box"))
+    box_op  = float(cap.get("box_opacity", 0.45))
+    show    = (lambda s: s.upper()) if upper else (lambda s: s)
+
+    def sc(n):            # stroke colour / width, or none when the template turns outlines off
+        return ("black", n) if outline else (None, 0)
+
+    def wrap_big(text, width, font_size, stroke):
+        """Big lines: break onto more lines before shrinking the letters (keeps the punch big)."""
+        for w in range(int(width), 5, -2):
+            wrapped = textwrap.fill(text, width=w)
+            if fit_font_size(wrapped, font, font_size, int(TEXT_WIDTH * 0.97), stroke) >= font_size * 0.9:
+                return wrapped
+        return textwrap.fill(text, width=width)
+
+    def boxed(txt, y, start, dur, fade_in, fade_out, opacity):
+        pill = (_pill_background(txt.w, txt.h, dur, opacity=opacity)
+                .with_position(("center", y - 12)).with_start(start)
+                .with_effects([vfx.FadeIn(fade_in), vfx.FadeOut(fade_out)]))
+        return pill
     subtitle_clips = []
 
     hook_lines   = []
@@ -945,17 +1033,40 @@ def build_subtitle_clips(
 
         # ── HOOK as one line (template hook_style = "line") ──────
         if is_hook and cap.get("hook_style") == "line":
-            wrapped = textwrap.fill(line, width=WRAP_WIDTH_HOOK)
+            wrapped = wrap_big(show(line), WRAP_WIDTH_HOOK, size("hook", FONT_SIZE_HOOK), 8)
             txt = make_text_clip(
                 wrapped, font=font, font_size=size("hook", FONT_SIZE_HOOK),
                 color=col("hook", COLOR_WHITE), method="caption",
-                stroke_color="black", stroke_width=8, size=(TEXT_WIDTH, None),
+                stroke_color=sc(8)[0], stroke_width=sc(8)[1], size=(TEXT_WIDTH, None),
             )
             subtitle_clips.append(
                 txt.with_position(("center", int(cap.get("hook_y", HOOK_Y))))
                    .with_start(start_t).with_duration(dur)
                    .with_effects([vfx.FadeIn(0.08), vfx.FadeOut(0.2)])
             )
+            continue
+
+        # ── HOOK builds up word by word (template hook_style = "build") ──
+        if is_hook and cap.get("hook_style") == "build":
+            words = line.split()
+            step  = min(float(cap.get("hook_word_duration", HOOK_WORD_DURATION)) * 1.6,
+                        dur / max(len(words), 1))
+            for wi in range(len(words)):
+                w_start = start_t + wi * step
+                w_end   = start_t + dur if wi == len(words) - 1 else w_start + step
+                if w_start >= start_t + dur:
+                    break
+                part = textwrap.fill(" ".join(words[:wi + 1]).upper(), width=WRAP_WIDTH_HOOK)
+                clip = make_text_clip(
+                    part, font=font, font_size=size("hook", FONT_SIZE_HOOK),
+                    color=col("hook", COLOR_WHITE), method="caption",
+                    stroke_color=sc(8)[0], stroke_width=sc(8)[1], size=(TEXT_WIDTH, None),
+                )
+                effects = [vfx.FadeOut(0.2)] if wi == len(words) - 1 else []
+                subtitle_clips.append(
+                    clip.with_position(("center", int(cap.get("hook_y", HOOK_Y))))
+                        .with_start(w_start).with_duration(max(w_end - w_start, 0.05)).with_effects(effects)
+                )
             continue
 
         # ── HOOK: word-by-word flash ─────────────────────────────
@@ -976,8 +1087,8 @@ def build_subtitle_clips(
                     font_size=size("hook", FONT_SIZE_HOOK),
                     color=col("hook", COLOR_WHITE),
                     method="caption",
-                    stroke_color="black",
-                    stroke_width=8,
+                    stroke_color=sc(8)[0],
+                    stroke_width=sc(8)[1],
                     size=(TEXT_WIDTH, None),
                 )
                 y_pos = int(cap.get("hook_y", HOOK_Y))
@@ -993,19 +1104,28 @@ def build_subtitle_clips(
 
         # ── PUNCH: full screen centered, no fade-out ─────────────
         if is_punch:
-            wrapped = textwrap.fill(line, width=wrap_punch)
+            wrapped = wrap_big(show(line), wrap_punch, size("punch", FONT_SIZE_PUNCH), 9)
             txt = make_text_clip(
                 wrapped,
                 font=font,
                 font_size=size("punch", FONT_SIZE_PUNCH),
                 color=col("punch", COLOR_YELLOW),
                 method="caption",
-                stroke_color="black",
-                stroke_width=9,
+                stroke_color=sc(9)[0],
+                stroke_width=sc(9)[1],
                 size=(TEXT_WIDTH, None),
             )
             # Center vertically
             y_pos = max(PUNCH_CENTER_Y - txt.h // 2, 200)
+            if cap.get("punch_style") == "slam":
+                # lands 18% bigger and settles in 0.18 s, staying centred
+                h0 = txt.h
+                scale = lambda t: 1.0 + 0.18 * max(0.0, 1.0 - t / 0.18)
+                txt = (txt.with_effects([vfx.Resize(scale)])
+                          .with_position(lambda t: ("center", int(PUNCH_CENTER_Y - h0 * scale(t) / 2)))
+                          .with_start(start_t).with_duration(dur))
+                subtitle_clips.append(txt)
+                continue
             txt = (
                 txt
                 .with_position(("center", y_pos))
@@ -1018,18 +1138,20 @@ def build_subtitle_clips(
 
         # ── ENGAGE ───────────────────────────────────────────────
         if is_engage:
-            wrapped = textwrap.fill(line, width=wrap_body)
+            wrapped = textwrap.fill(show(line), width=wrap_body)
             txt = make_text_clip(
                 wrapped,
                 font=font,
                 font_size=size("engage", FONT_SIZE_ENGAGE),
                 color=col("engage", COLOR_GOLD),
                 method="caption",
-                stroke_color="black",
-                stroke_width=5,
+                stroke_color=sc(5)[0],
+                stroke_width=sc(5)[1],
                 size=(TEXT_WIDTH, None),
             )
             y_pos = max(text_bottom - txt.h, 200)
+            if box_all:
+                subtitle_clips.append(boxed(txt, y_pos, start_t, dur, 0.25, 0.3, box_op))
             txt = (
                 txt
                 .with_position(("center", y_pos))
@@ -1042,20 +1164,20 @@ def build_subtitle_clips(
 
         # ── POWER WORD: yellow + pill background ─────────────────
         if has_power:
-            wrapped = textwrap.fill(line, width=wrap_body)
+            wrapped = textwrap.fill(show(line), width=wrap_body)
             txt = make_text_clip(
                 wrapped,
                 font=font,
                 font_size=size("power", FONT_SIZE_POWER),
                 color=col("power", COLOR_YELLOW),
                 method="caption",
-                stroke_color="black",
-                stroke_width=6,
+                stroke_color=sc(6)[0],
+                stroke_width=sc(6)[1],
                 size=(TEXT_WIDTH, None),
             )
             y_pos = max(text_bottom - txt.h, 200)
 
-            if not cap.get("power_pill", True):
+            if not (box_all or cap.get("power_pill", True)):
                 subtitle_clips.append(
                     txt.with_position(("center", y_pos)).with_start(start_t).with_duration(dur)
                        .with_effects([vfx.FadeIn(0.25), vfx.FadeOut(0.3)])
@@ -1063,7 +1185,7 @@ def build_subtitle_clips(
                 continue
             # Dark pill behind the text for readability
             pill = (
-                _pill_background(txt.w, txt.h, dur, opacity=0.50)
+                _pill_background(txt.w, txt.h, dur, opacity=box_op if box_all else 0.50)
                 .with_position(("center", y_pos - 12))
                 .with_start(start_t)
                 .with_effects([vfx.FadeIn(0.25), vfx.FadeOut(0.3)])
@@ -1079,18 +1201,20 @@ def build_subtitle_clips(
             continue
 
         # ── NORMAL ───────────────────────────────────────────────
-        wrapped = textwrap.fill(line, width=wrap_body)
+        wrapped = textwrap.fill(show(line), width=wrap_body)
         txt = make_text_clip(
             wrapped,
             font=font,
             font_size=size("body", FONT_SIZE_NORMAL),
             color=col("text", COLOR_WHITE),
             method="caption",
-            stroke_color="black",
-            stroke_width=5,
+            stroke_color=sc(5)[0],
+            stroke_width=sc(5)[1],
             size=(TEXT_WIDTH, None),
         )
         y_pos = max(text_bottom - txt.h, 200)
+        if box_all:
+            subtitle_clips.append(boxed(txt, y_pos, start_t, dur, 0.35, 0.3, box_op))
         txt = (
             txt
             .with_position(("center", y_pos))
@@ -1221,18 +1345,30 @@ def _save_json(path: str, data) -> None:
     os.replace(tmp, path)
 
 
-def _pick_images(folder: str, stage: str | None) -> tuple[str, str, bool]:
-    """Two background images: reused from the stage when the folder hasn't changed."""
+def match_images(images: list[str], match: str) -> list[str]:
+    """Images whose file name contains one of the comma-separated words (all if fewer than 2 match)."""
+    words = [w.strip().lower() for w in re.split(r"[,\n]", match or "") if w.strip()]
+    if not words:
+        return images
+    hits = [f for f in images if any(w in f.lower() for w in words)]
+    return hits if len(hits) >= 2 else images
+
+
+def _pick_images(folder: str, stage: str | None, match: str = "") -> tuple[str, str, bool]:
+    """Two background images: reused from the stage when the folder and match haven't changed."""
     saved = _load_json(os.path.join(stage, "visual.json")) if stage else None
-    if saved and saved.get("folder") == folder and all(
+    if saved and saved.get("folder") == folder and saved.get("match", "") == (match or "") and all(
             os.path.isfile(os.path.join(folder, saved.get(k, ""))) for k in ("img1", "img2")):
         return os.path.join(folder, saved["img1"]), os.path.join(folder, saved["img2"]), True
     images = [f for f in os.listdir(folder) if f.lower().endswith((".jpg", ".png", ".jpeg"))]
     if not images:
         raise FileNotFoundError(f"No images in background folder {folder!r}")
-    img1, img2 = random.choice(images), random.choice(images)
+    pool = match_images(images, match)
+    img1 = random.choice(pool)
+    img2 = random.choice([f for f in pool if f != img1] or pool)
     if stage:
-        _save_json(os.path.join(stage, "visual.json"), {"folder": folder, "img1": img1, "img2": img2})
+        _save_json(os.path.join(stage, "visual.json"),
+                   {"folder": folder, "match": match or "", "img1": img1, "img2": img2})
     return os.path.join(folder, img1), os.path.join(folder, img2), False
 
 
@@ -1330,16 +1466,21 @@ def render_reel(
 
     # ── 4. Background (dual image crossfade at shift) ──────
     folder = _project_path(vis.get("stock_folder") or STOCK_FOLDER)
-    img1, img2, bg_reused = _pick_images(folder, stage)
+    img1, img2, bg_reused = _pick_images(folder, stage, vis.get("stock_match", ""))
     log.info(f"[render] BG1={os.path.basename(img1)}  BG2={os.path.basename(img2)}"
              f"{'  (reused)' if bg_reused else ''}")
     bg_clips = build_background(img1, img2, total_dur, shift_time,
                                 zoom_speed=float(vis.get("zoom_speed", 0.008)),
-                                zoom_pulses=bool(vis.get("zoom_pulses", True)))
+                                zoom_pulses=bool(vis.get("zoom_pulses", True)),
+                                grade=vis.get("grade", "none"), blur=float(vis.get("blur", 0) or 0))
 
     # ── 5-6. Overlay arc + vignette ────────────────────────
     overlay_clips  = build_dynamic_overlay(total_dur, section_times, vis)
     vignette_clips = build_vignette(total_dur) if vis.get("vignette", True) else []
+    if float(vis.get("grain", 0) or 0) > 0:
+        vignette_clips.append(build_grain(total_dur, float(vis["grain"])))
+    if int(vis.get("letterbox", 0) or 0) > 0:
+        vignette_clips += build_letterbox(total_dur, int(vis["letterbox"]))
 
     # ── 7. Subtitles ───────────────────────────────────────
     log.info("[render] Building subtitles...")
@@ -1352,6 +1493,8 @@ def render_reel(
                                      float(vis.get("watermark_opacity", 0.28))))
     if label and vis.get("series_label", True):
         under.append(build_series_label(total_dur, label, cap))
+    if vis.get("flash_at_punch"):
+        over += build_punch_flash(punch_time, total_dur)
     if vis.get("progress_bar", True):
         over.append(build_progress_bar(voice_dur, section_times, _rgb(vis.get("color_bar", ""), COLOR_BAR)))
     outro_clips = build_outro_clips(voice_dur, total_dur, outro_cfg) if outro_on else []
